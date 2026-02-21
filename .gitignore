@@ -1,0 +1,17 @@
+.aider*
+
+# Large whisper.cpp model files (800MB-1.6GB)
+third_party/whisper.cpp/models/ggml-*.bin
+# Keep small test models
+!third_party/whisper.cpp/models/for-tests-*
+
+# Build artifacts
+build/
+
+# Audio files
+*.wav
+*.mp3
+
+# Output files
+transcripts/
+sermon_*.txt
