@@ -1,5 +1,6 @@
 #include "audio_capture.h"
 #include <portaudio.h>
+#include <pa_win_wasapi.h>
 #include <iostream>
 #include <algorithm>
 #include <cstring>
@@ -69,10 +70,22 @@ bool AudioCapture::start(int deviceIndex) {
         return false;
     }
 
+    // Configure WASAPI auto-convert so Windows handles resampling from the
+    // device's native rate (typically 48 kHz) to our requested 16 kHz.
+    PaWasapiStreamInfo wasapiInfo;
+    std::memset(&wasapiInfo, 0, sizeof(wasapiInfo));
+    wasapiInfo.size        = sizeof(PaWasapiStreamInfo);
+    wasapiInfo.hostApiType = paWASAPI;
+    wasapiInfo.version     = 1;
+    wasapiInfo.flags       = paWinWasapiAutoConvert;
+
+    const PaHostApiInfo* hostApi = Pa_GetHostApiInfo(deviceInfo->hostApi);
+    bool isWasapi = hostApi && hostApi->type == paWASAPI;
+
     inputParams.channelCount = 1;
     inputParams.sampleFormat = paFloat32;
     inputParams.suggestedLatency = deviceInfo->defaultHighInputLatency;
-    inputParams.hostApiSpecificStreamInfo = nullptr;
+    inputParams.hostApiSpecificStreamInfo = isWasapi ? &wasapiInfo : nullptr;
 
     PaError err = Pa_OpenStream(
         reinterpret_cast<PaStream**>(&m_stream),
@@ -84,6 +97,39 @@ bool AudioCapture::start(int deviceIndex) {
         &AudioCapture::paCallback,
         this
     );
+
+    if (err != paNoError && deviceIndex >= 0) {
+        // Requested device failed — fall back to the system default.
+        std::cerr << "PortAudio: device " << deviceIndex
+                  << " failed (" << Pa_GetErrorText(err)
+                  << "), falling back to default input.\n";
+
+        inputParams.device = Pa_GetDefaultInputDevice();
+        if (inputParams.device == paNoDevice) {
+            std::cerr << "Error: No default input device available.\n";
+            return false;
+        }
+        deviceInfo = Pa_GetDeviceInfo(inputParams.device);
+        if (!deviceInfo) {
+            std::cerr << "Error: Could not get default device info.\n";
+            return false;
+        }
+        inputParams.suggestedLatency = deviceInfo->defaultHighInputLatency;
+        hostApi = Pa_GetHostApiInfo(deviceInfo->hostApi);
+        isWasapi = hostApi && hostApi->type == paWASAPI;
+        inputParams.hostApiSpecificStreamInfo = isWasapi ? &wasapiInfo : nullptr;
+
+        err = Pa_OpenStream(
+            reinterpret_cast<PaStream**>(&m_stream),
+            &inputParams,
+            nullptr,
+            m_sampleRate,
+            0,
+            paClipOff,
+            &AudioCapture::paCallback,
+            this
+        );
+    }
 
     if (err != paNoError) {
         std::cerr << "PortAudio error (open): " << Pa_GetErrorText(err) << "\n";
