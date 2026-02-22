@@ -20,11 +20,27 @@ std::vector<std::pair<int, std::string>> AudioCapture::listDevices() const {
     std::vector<std::pair<int, std::string>> devices;
     int numDevices = Pa_GetDeviceCount();
 
+    // Find the WASAPI host API index — the modern Windows audio API.
+    // Filtering to WASAPI prevents each physical device from appearing
+    // 2-4 times across MME, DirectSound, WDM-KS, and WASAPI.
+    PaHostApiIndex wasapiIndex = -1;
+    for (PaHostApiIndex i = 0; i < Pa_GetHostApiCount(); i++) {
+        const PaHostApiInfo* apiInfo = Pa_GetHostApiInfo(i);
+        if (apiInfo && apiInfo->type == paWASAPI) {
+            wasapiIndex = i;
+            break;
+        }
+    }
+
     for (int i = 0; i < numDevices; ++i) {
         const PaDeviceInfo* info = Pa_GetDeviceInfo(i);
-        if (info && info->maxInputChannels > 0) {
-            devices.push_back({i, std::string(info->name)});
-        }
+        if (!info || info->maxInputChannels <= 0) continue;
+
+        // If WASAPI is available, only list WASAPI devices.
+        // Fall back to listing all devices if WASAPI isn't found.
+        if (wasapiIndex >= 0 && info->hostApi != wasapiIndex) continue;
+
+        devices.push_back({i, std::string(info->name)});
     }
 
     return devices;
@@ -55,7 +71,7 @@ bool AudioCapture::start(int deviceIndex) {
 
     inputParams.channelCount = 1;
     inputParams.sampleFormat = paFloat32;
-    inputParams.suggestedLatency = deviceInfo->defaultLowInputLatency;
+    inputParams.suggestedLatency = deviceInfo->defaultHighInputLatency;
     inputParams.hostApiSpecificStreamInfo = nullptr;
 
     PaError err = Pa_OpenStream(
@@ -63,7 +79,7 @@ bool AudioCapture::start(int deviceIndex) {
         &inputParams,
         nullptr,        // no output
         m_sampleRate,
-        256,            // frames per buffer (low latency)
+        0,              // let PortAudio choose optimal buffer size per device
         paClipOff,
         &AudioCapture::paCallback,
         this
@@ -106,10 +122,14 @@ std::vector<float> AudioCapture::getAudioWindow() const {
 int AudioCapture::paCallback(const void* input, void* /*output*/,
                               unsigned long frameCount,
                               const PaStreamCallbackTimeInfo* /*timeInfo*/,
-                              PaStreamCallbackFlags /*statusFlags*/,
+                              PaStreamCallbackFlags statusFlags,
                               void* userData) {
     auto* self = static_cast<AudioCapture*>(userData);
     const float* in = static_cast<const float*>(input);
+
+    if (statusFlags & paInputOverflow) {
+        fprintf(stderr, "Warning: audio input overflow detected\n");
+    }
 
     if (!in) return paContinue;
 
