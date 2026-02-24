@@ -7,6 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Options
 option(USE_CUDA "Enable CUDA support for whisper.cpp" ON)
 option(BUILD_GUI "Build with ImGui UI" OFF)
+option(USE_NDI "Enable NDI audio capture (uses dynamic loading, no SDK required)" ON)
 
 # ── whisper.cpp ──────────────────────────────────────────
 set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -42,6 +43,12 @@ set(HEADERS
     include/ui_cards.h
 )
 
+# ── NDI audio capture (dynamic loading, no SDK needed) ────
+if(USE_NDI)
+    list(APPEND SOURCES src/ndi_audio_capture.cpp)
+    list(APPEND HEADERS include/ndi_audio_capture.h)
+endif()
+
 add_executable(sermon_scribe ${SOURCES} ${HEADERS})
 
 target_include_directories(sermon_scribe PRIVATE
@@ -57,6 +64,13 @@ target_link_libraries(sermon_scribe PRIVATE
 
 if(BUILD_GUI)
     target_compile_definitions(sermon_scribe PRIVATE HAS_GUI=1)
+endif()
+
+if(USE_NDI)
+    target_compile_definitions(sermon_scribe PRIVATE HAS_NDI=1)
+    message(STATUS "NDI audio capture: ENABLED (dynamic loading, no SDK required)")
+else()
+    message(STATUS "NDI audio capture: DISABLED")
 endif()
 
 # Copy bibles folder to build dir

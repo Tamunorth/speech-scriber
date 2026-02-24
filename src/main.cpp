@@ -4,6 +4,10 @@
 #include "verse_matcher.h"
 #include "ui_cards.h"
 
+#ifdef HAS_NDI
+#include "ndi_audio_capture.h"
+#endif
+
 #include <iostream>
 #include <fstream>
 #include <thread>
@@ -219,6 +223,10 @@ int main(int argc, char* argv[]) {
     bool useVAD = false;
     std::string vadModel;
     int vadMinSpeechMs = 250;
+#ifdef HAS_NDI
+    bool listNdi = false;
+    std::string ndiSource; // Empty = use PortAudio mic, non-empty = use NDI
+#endif
 
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -236,6 +244,10 @@ int main(int argc, char* argv[]) {
         else if (arg == "--vad-model" && i + 1 < argc) { vadModel = argv[++i]; useVAD = true; }
         else if (arg == "--vad-min-speech-duration-ms" && i + 1 < argc) vadMinSpeechMs = std::stoi(argv[++i]);
         else if (arg == "--list-mics") { listMics = true; }
+#ifdef HAS_NDI
+        else if (arg == "--list-ndi") { listNdi = true; }
+        else if (arg == "--ndi-source" && i + 1 < argc) { ndiSource = argv[++i]; }
+#endif
         else if (arg == "--help") {
             std::cout << "Sermon Scribe - Live Bible Verse Detection\n\n"
                       << "Usage: sermon_scribe [options]\n"
@@ -252,7 +264,12 @@ int main(int argc, char* argv[]) {
                       << "  --vad               Enable Silero VAD (suppresses hallucinations during silence)\n"
                       << "  --vad-model <path>  Path to Silero VAD model (default: auto-detect)\n"
                       << "  --vad-min-speech-duration-ms <ms>  Min speech duration (default: 250)\n"
-                      << "  --list-mics         List available microphones as JSON and exit\n";
+                      << "  --list-mics         List available microphones as JSON and exit\n"
+#ifdef HAS_NDI
+                      << "  --list-ndi          List NDI sources as JSON and exit\n"
+                      << "  --ndi-source <name> Use NDI audio source instead of microphone\n"
+#endif
+                      ;
             return 0;
         }
     }
@@ -291,6 +308,27 @@ int main(int argc, char* argv[]) {
         std::cout << "]\n";
         return 0;
     }
+
+#ifdef HAS_NDI
+    // ── List NDI sources mode ──
+    if (listNdi) {
+        NdiAudioCapture ndiTmp;
+        if (!ndiTmp.initialize()) {
+            std::cerr << "NDI runtime not available\n";
+            return 1;
+        }
+        auto sources = ndiTmp.listSources(3000);
+        std::cout << "[";
+        for (size_t i = 0; i < sources.size(); i++) {
+            if (i > 0) std::cout << ",";
+            std::cout << "{\"name\":\"" << jsonEscape(sources[i].name)
+                      << "\",\"url\":\"" << jsonEscape(sources[i].url) << "\"}";
+        }
+        std::cout << "]\n";
+        ndiTmp.stop();
+        return 0;
+    }
+#endif
 
     if (!jsonOutput) {
     clearScreen();
@@ -366,21 +404,52 @@ int main(int argc, char* argv[]) {
     std::cout << "  Whisper ready.\n\n";
 
     // ── 5. Audio capture + mic selection ──
-    AudioCapture audio(16000, 4.0f);
+#ifdef HAS_NDI
+    // NDI audio capture — used when --ndi-source is specified
+    std::unique_ptr<NdiAudioCapture> ndiCapture;
+    std::thread ndiThread;
+    bool useNdi = !ndiSource.empty();
 
-    if (micDevice == -2 && interactive) {
-        micDevice = selectMicrophone(audio);
-        if (micDevice < 0) {
-            std::cerr << "  No microphone selected.\n";
+    if (useNdi) {
+        ndiCapture = std::make_unique<NdiAudioCapture>(16000, 4.0f);
+        if (!ndiCapture->initialize()) {
+            std::cerr << "  Error: NDI runtime not available.\n";
+            emitJson("error", "\"message\":\"NDI runtime not available\"");
             return 1;
         }
-    } else if (micDevice == -2) {
-        micDevice = -1; // default
+        if (!ndiCapture->connect(ndiSource)) {
+            std::cerr << "  Error: Could not connect to NDI source: " << ndiSource << "\n";
+            emitJson("error", "\"message\":\"Could not connect to NDI source\"");
+            return 1;
+        }
+        // Start capture loop in a dedicated thread
+        ndiThread = std::thread([&ndiCapture]() {
+            ndiCapture->captureLoop();
+        });
+        std::cout << "  NDI audio capture started: " << ndiSource << "\n";
     }
+#else
+    constexpr bool useNdi = false;
+#endif
 
-    if (!audio.start(micDevice)) {
-        std::cerr << "  Error: Could not start audio capture.\n";
-        return 1;
+    // PortAudio mic — used when no NDI source is specified
+    AudioCapture audio(16000, 4.0f);
+
+    if (!useNdi) {
+        if (micDevice == -2 && interactive) {
+            micDevice = selectMicrophone(audio);
+            if (micDevice < 0) {
+                std::cerr << "  No microphone selected.\n";
+                return 1;
+            }
+        } else if (micDevice == -2) {
+            micDevice = -1; // default
+        }
+
+        if (!audio.start(micDevice)) {
+            std::cerr << "  Error: Could not start audio capture.\n";
+            return 1;
+        }
     }
 
     // ── 6. UI ──
@@ -428,7 +497,11 @@ int main(int argc, char* argv[]) {
     std::string lastTopVerse;
 
     while (g_running.load()) {
+#ifdef HAS_NDI
+        auto audioWindow = useNdi ? ndiCapture->getAudioWindow() : audio.getAudioWindow();
+#else
         auto audioWindow = audio.getAudioWindow();
+#endif
 
         float rms = computeRMS(audioWindow);
         if (rms < SILENCE_THRESHOLD) {
@@ -525,7 +598,12 @@ int main(int argc, char* argv[]) {
             if (!ui.beginFrame()) break;
             ui.renderTranscript(currentTranscript);
             ui.renderVerseCards(currentMatches);
-            ui.renderStatus(audio.isRunning(), whisperModel, bibleDB.size());
+#ifdef HAS_NDI
+            bool audioRunning = useNdi ? ndiCapture->isRunning() : audio.isRunning();
+#else
+            bool audioRunning = audio.isRunning();
+#endif
+            ui.renderStatus(audioRunning, whisperModel, bibleDB.size());
             ui.endFrame();
         } else {
             ui.renderTranscript(currentTranscript);
@@ -538,7 +616,16 @@ int main(int argc, char* argv[]) {
             std::chrono::milliseconds(static_cast<int>(UPDATE_INTERVAL_MS)));
     }
 
+#ifdef HAS_NDI
+    if (useNdi) {
+        ndiCapture->stop();
+        if (ndiThread.joinable()) ndiThread.join();
+    } else {
+        audio.stop();
+    }
+#else
     audio.stop();
+#endif
 
     if (transcriptLog.is_open()) {
         transcriptLog << "\n=== END OF SESSION ===\n";
