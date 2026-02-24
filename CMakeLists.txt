@@ -8,6 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(USE_CUDA "Enable CUDA support for whisper.cpp" ON)
 option(BUILD_GUI "Build with ImGui UI" OFF)
 option(USE_NDI "Enable NDI audio capture (uses dynamic loading, no SDK required)" ON)
+option(USE_DIARIZE "Enable speaker diarization with ONNX Runtime" OFF)
 
 # ── whisper.cpp ──────────────────────────────────────────
 set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -32,6 +33,7 @@ set(SOURCES
     src/verse_matcher.cpp
     src/phonetic.cpp
     src/ui_cards.cpp
+    src/speaker_diarizer.cpp
 )
 
 set(HEADERS
@@ -41,6 +43,7 @@ set(HEADERS
     include/verse_matcher.h
     include/phonetic.h
     include/ui_cards.h
+    include/speaker_diarizer.h
 )
 
 # ── NDI audio capture (dynamic loading, no SDK needed) ────
@@ -71,6 +74,38 @@ if(USE_NDI)
     message(STATUS "NDI audio capture: ENABLED (dynamic loading, no SDK required)")
 else()
     message(STATUS "NDI audio capture: DISABLED")
+endif()
+
+# ── Speaker diarization (ONNX Runtime) ─────────────────────
+if(USE_DIARIZE)
+    set(ONNXRUNTIME_ROOT "${CMAKE_SOURCE_DIR}/third_party/onnxruntime" CACHE PATH "ONNX Runtime root directory")
+
+    if(NOT EXISTS "${ONNXRUNTIME_ROOT}/include/onnxruntime_cxx_api.h")
+        message(FATAL_ERROR
+            "ONNX Runtime not found at ${ONNXRUNTIME_ROOT}\n"
+            "Run: powershell -File scripts/setup_diarizer.ps1\n"
+            "Or download manually to third_party/onnxruntime/")
+    endif()
+
+    find_library(ONNXRUNTIME_LIB onnxruntime PATHS "${ONNXRUNTIME_ROOT}/lib" NO_DEFAULT_PATH)
+    if(NOT ONNXRUNTIME_LIB)
+        message(FATAL_ERROR "onnxruntime.lib not found in ${ONNXRUNTIME_ROOT}/lib")
+    endif()
+
+    target_include_directories(sermon_scribe PRIVATE "${ONNXRUNTIME_ROOT}/include")
+    target_link_libraries(sermon_scribe PRIVATE ${ONNXRUNTIME_LIB})
+    target_compile_definitions(sermon_scribe PRIVATE HAS_DIARIZE=1)
+
+    # Copy ONNX Runtime DLL to output directory
+    file(GLOB ORT_DLLS "${ONNXRUNTIME_ROOT}/lib/*.dll")
+    foreach(dll ${ORT_DLLS})
+        add_custom_command(TARGET sermon_scribe POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dll}" $<TARGET_FILE_DIR:sermon_scribe>)
+    endforeach()
+
+    message(STATUS "Speaker diarization: ENABLED (ONNX Runtime at ${ONNXRUNTIME_ROOT})")
+else()
+    message(STATUS "Speaker diarization: DISABLED")
 endif()
 
 # Copy bibles folder to build dir

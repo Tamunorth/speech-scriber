@@ -8,6 +8,8 @@
 #include "ndi_audio_capture.h"
 #endif
 
+#include "speaker_diarizer.h"
+
 #include <iostream>
 #include <fstream>
 #include <thread>
@@ -227,6 +229,9 @@ int main(int argc, char* argv[]) {
     bool listNdi = false;
     std::string ndiSource; // Empty = use PortAudio mic, non-empty = use NDI
 #endif
+    bool useDiarize = false;
+    std::string diarizeModel;
+    float diarizeThreshold = 0.55f;
 
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -243,6 +248,9 @@ int main(int argc, char* argv[]) {
         else if (arg == "--vad") useVAD = true;
         else if (arg == "--vad-model" && i + 1 < argc) { vadModel = argv[++i]; useVAD = true; }
         else if (arg == "--vad-min-speech-duration-ms" && i + 1 < argc) vadMinSpeechMs = std::stoi(argv[++i]);
+        else if (arg == "--diarize") useDiarize = true;
+        else if (arg == "--diarize-model" && i + 1 < argc) { diarizeModel = argv[++i]; useDiarize = true; }
+        else if (arg == "--diarize-threshold" && i + 1 < argc) { diarizeThreshold = std::stof(argv[++i]); }
         else if (arg == "--list-mics") { listMics = true; }
 #ifdef HAS_NDI
         else if (arg == "--list-ndi") { listNdi = true; }
@@ -264,6 +272,9 @@ int main(int argc, char* argv[]) {
                       << "  --vad               Enable Silero VAD (suppresses hallucinations during silence)\n"
                       << "  --vad-model <path>  Path to Silero VAD model (default: auto-detect)\n"
                       << "  --vad-min-speech-duration-ms <ms>  Min speech duration (default: 250)\n"
+                      << "  --diarize           Enable speaker diarization\n"
+                      << "  --diarize-model <p> Path to speaker embedding ONNX model\n"
+                      << "  --diarize-threshold <f> Cosine similarity threshold (default: 0.55)\n"
                       << "  --list-mics         List available microphones as JSON and exit\n"
 #ifdef HAS_NDI
                       << "  --list-ndi          List NDI sources as JSON and exit\n"
@@ -403,6 +414,22 @@ int main(int argc, char* argv[]) {
     }
     std::cout << "  Whisper ready.\n\n";
 
+    // ── 4b. Speaker diarization (optional) ──
+    SpeakerDiarizer diarizer;
+    if (useDiarize) {
+        if (diarizeModel.empty()) {
+            diarizeModel = "models/wespeaker_en_voxceleb_CAM++.onnx";
+        }
+        diarizer.setSimilarityThreshold(diarizeThreshold);
+        if (diarizer.initialize(diarizeModel, useCuda)) {
+            std::cout << "  Speaker diarizer ready.\n\n";
+        } else {
+            std::cerr << "  Warning: Could not initialize speaker diarizer.\n";
+            emitJson("error", "\"message\":\"Speaker diarizer failed to initialize\"");
+            useDiarize = false;
+        }
+    }
+
     // ── 5. Audio capture + mic selection ──
 #ifdef HAS_NDI
     // NDI audio capture — used when --ndi-source is specified
@@ -495,6 +522,8 @@ int main(int argc, char* argv[]) {
     std::string lastLoggedTranscript;
     int silenceStreak = 0;
     std::string lastTopVerse;
+    int currentSpeaker = -1;
+    int lastEmittedSpeaker = -1;
 
     while (g_running.load()) {
 #ifdef HAS_NDI
@@ -543,9 +572,28 @@ int main(int argc, char* argv[]) {
 
             fullTranscript += trimmed + " ";
 
+            // Speaker diarization (runs on the same audio window)
+            if (useDiarize && diarizer.isReady()) {
+                auto spkResult = diarizer.process(audioWindow);
+                currentSpeaker = spkResult.speakerId;
+
+                // Emit speaker_change event when speaker switches
+                if (jsonOutput && currentSpeaker != lastEmittedSpeaker && currentSpeaker >= 0) {
+                    emitJson("speaker_change",
+                        "\"speaker\":" + std::to_string(currentSpeaker) +
+                        ",\"totalSpeakers\":" + std::to_string(diarizer.numSpeakers()) +
+                        ",\"confidence\":" + std::to_string(spkResult.confidence));
+                    lastEmittedSpeaker = currentSpeaker;
+                }
+            }
+
             // Emit transcript JSON
             if (jsonOutput) {
-                emitJson("transcript", "\"text\":\"" + jsonEscape(trimmed) + "\"");
+                std::string payload = "\"text\":\"" + jsonEscape(trimmed) + "\"";
+                if (currentSpeaker >= 0) {
+                    payload += ",\"speaker\":" + std::to_string(currentSpeaker);
+                }
+                emitJson("transcript", payload);
             }
 
             if (trimmed.size() > 10) {
@@ -588,6 +636,9 @@ int main(int argc, char* argv[]) {
                                 << "}";
                         }
                         matchJson << "],\"transcript\":\"" << jsonEscape(trimmed) << "\"";
+                        if (currentSpeaker >= 0) {
+                            matchJson << ",\"speaker\":" << currentSpeaker;
+                        }
                         emitJson("verses", matchJson.str());
                     }
                 }
