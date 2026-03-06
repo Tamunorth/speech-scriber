@@ -1,6 +1,12 @@
 #include "audio_capture.h"
 #include <portaudio.h>
 #include <pa_win_wasapi.h>
+
+// paWinWasapiLoopback may not be defined in older PortAudio versions
+#ifndef paWinWasapiLoopback
+#define paWinWasapiLoopback (static_cast<PaWasapiFlags>(1 << 8))
+#endif
+
 #include <iostream>
 #include <algorithm>
 #include <cstring>

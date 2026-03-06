@@ -13,6 +13,7 @@
 #endif
 
 #include "speaker_diarizer.h"
+#include "demucs_preprocessor.h"
 
 #include <iostream>
 #include <fstream>
@@ -33,6 +34,7 @@
 #include <mutex>
 
 #ifdef _WIN32
+#define NOMINMAX
 #include <conio.h>
 #include <windows.h>
 #endif
@@ -127,7 +129,7 @@ static std::string deduplicateOverlap(const std::string& previous, const std::st
     if (prevWords.empty() || currWords.empty()) return current;
 
     // Find longest suffix of prevWords that matches prefix of currWords
-    size_t maxOverlap = std::min(prevWords.size(), currWords.size());
+    size_t maxOverlap = (std::min)(prevWords.size(), currWords.size());
     size_t bestOverlap = 0;
 
     for (size_t len = 1; len <= maxOverlap; ++len) {
@@ -349,6 +351,8 @@ int main(int argc, char* argv[]) {
     std::string diarizeModel;
     float diarizeThreshold = 0.55f;
     std::string engine = "whisper"; // "whisper", "qwen", or "voxtral"
+    bool useDemucs = false;
+    std::string demucsModel;
 
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -369,6 +373,8 @@ int main(int argc, char* argv[]) {
         else if (arg == "--diarize-model" && i + 1 < argc) { diarizeModel = argv[++i]; useDiarize = true; }
         else if (arg == "--diarize-threshold" && i + 1 < argc) { diarizeThreshold = std::stof(argv[++i]); }
         else if (arg == "--engine" && i + 1 < argc) engine = argv[++i];
+        else if (arg == "--demucs") useDemucs = true;
+        else if (arg == "--demucs-model" && i + 1 < argc) { demucsModel = argv[++i]; useDemucs = true; }
         else if (arg == "--list-mics") { listMics = true; }
 #ifdef HAS_NDI
         else if (arg == "--list-ndi") { listNdi = true; }
@@ -394,6 +400,8 @@ int main(int argc, char* argv[]) {
                       << "  --diarize-model <p> Path to speaker embedding ONNX model\n"
                       << "  --diarize-threshold <f> Cosine similarity threshold (default: 0.55)\n"
                       << "  --engine <name>     ASR engine: whisper, qwen, voxtral (default: whisper)\n"
+                      << "  --demucs            Enable Demucs vocal isolation preprocessing\n"
+                      << "  --demucs-model <p>  Path to Demucs ONNX model\n"
                       << "  --list-mics         List available microphones as JSON and exit\n"
 #ifdef HAS_NDI
                       << "  --list-ndi          List NDI sources as JSON and exit\n"
@@ -560,6 +568,21 @@ int main(int argc, char* argv[]) {
             std::cerr << "  Warning: Could not initialize speaker diarizer.\n";
             emitJson("error", "\"message\":\"Speaker diarizer failed to initialize\"");
             useDiarize = false;
+        }
+    }
+
+    // ── 4c. Demucs vocal isolation (optional) ──
+    DemucsPreprocessor demucs;
+    if (useDemucs) {
+        if (demucsModel.empty()) {
+            demucsModel = "models/demucs_htdemucs.onnx";
+        }
+        if (demucs.initialize(demucsModel, useCuda)) {
+            if (!jsonOutput) std::cout << "  Demucs vocal isolation ready.\n\n";
+        } else {
+            std::cerr << "  Warning: Could not initialize Demucs preprocessor.\n";
+            emitJson("error", "\"message\":\"Demucs preprocessor failed to initialize\"");
+            useDemucs = false;
         }
     }
 
@@ -782,7 +805,15 @@ int main(int argc, char* argv[]) {
                 continue;
             }
 
-            auto segments = transcriber->transcribe(chunk.audio, language);
+            // Demucs vocal isolation — extract vocals before ASR
+            const std::vector<float>* asrAudio = &chunk.audio;
+            std::vector<float> vocalAudio;
+            if (useDemucs && demucs.isReady()) {
+                vocalAudio = demucs.isolateVocals(chunk.audio);
+                asrAudio = &vocalAudio;
+            }
+
+            auto segments = transcriber->transcribe(*asrAudio, language);
             if (segments.empty()) continue;
 
             TranscriptResult result;
@@ -798,6 +829,9 @@ int main(int argc, char* argv[]) {
                 result.text.pop_back();
 
             if (result.text.size() <= 3) continue;
+
+            // Mark as lyrics when Demucs is actively isolating vocals
+            bool isLyrics = useDemucs && demucs.isReady() && transcriber->supportsSongLyrics();
 
             // Deduplicate overlap with previous transcript
             std::string deduplicated = deduplicateOverlap(previousTranscript, result.text);
@@ -822,6 +856,11 @@ int main(int argc, char* argv[]) {
                         ",\"confidence\":" + std::to_string(spkResult.confidence));
                     lastEmittedSpeaker = result.speaker;
                 }
+            }
+
+            // Emit lyrics event when Demucs is isolating vocals + engine supports songs
+            if (isLyrics && jsonOutput && !result.text.empty()) {
+                emitJson("lyrics", "\"text\":\"" + jsonEscape(result.text) + "\"");
             }
 
             transcriptToVerseQueue.push(std::move(result));
