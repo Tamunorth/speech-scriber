@@ -4,6 +4,15 @@
 
 namespace phonetic {
 
+// Pre-computed phonetic codes (primary + alternate metaphone)
+struct PhoneticCode {
+    std::string primary;
+    std::string alternate;
+};
+
+// Compute metaphone codes for a word (wrapper around doubleMetaphone)
+PhoneticCode computeCode(const std::string& word);
+
 // Soundex encoding — maps words to a phonetic code
 // "word" and "world" → similar codes
 std::string soundex(const std::string& word);

@@ -1,4 +1,4 @@
-# Sermon Scribe 🎤📖
+#  Scribe 🎤📖
 
 Real-time Bible verse detection during live sermons.
 
