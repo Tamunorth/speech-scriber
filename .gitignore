@@ -15,3 +15,4 @@ build/
 # Output files
 transcripts/
 sermon_*.txt
+.claude/worktrees/
