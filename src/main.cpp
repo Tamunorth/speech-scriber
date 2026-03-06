@@ -222,7 +222,7 @@ int main(int argc, char* argv[]) {
     bool jsonOutput = false;
     bool listMics = false;
     std::string initialPrompt; // Empty = use built-in default
-    bool useVAD = false;
+    bool useVAD = true;
     std::string vadModel;
     int vadMinSpeechMs = 250;
 #ifdef HAS_NDI
@@ -308,7 +308,7 @@ int main(int argc, char* argv[]) {
 
     // ── List mics mode ──
     if (listMics) {
-        AudioCapture audioTmp(16000, 4.0f);
+        AudioCapture audioTmp(16000, 6.0f);
         auto devices = audioTmp.listDevices();
         std::cout << "[";
         for (size_t i = 0; i < devices.size(); i++) {
@@ -438,7 +438,7 @@ int main(int argc, char* argv[]) {
     bool useNdi = !ndiSource.empty();
 
     if (useNdi) {
-        ndiCapture = std::make_unique<NdiAudioCapture>(16000, 4.0f);
+        ndiCapture = std::make_unique<NdiAudioCapture>(16000, 6.0f);
         if (!ndiCapture->initialize()) {
             std::cerr << "  Error: NDI runtime not available.\n";
             emitJson("error", "\"message\":\"NDI runtime not available\"");
@@ -460,7 +460,7 @@ int main(int argc, char* argv[]) {
 #endif
 
     // PortAudio mic — used when no NDI source is specified
-    AudioCapture audio(16000, 4.0f);
+    AudioCapture audio(16000, 6.0f);
 
     if (!useNdi) {
         if (micDevice == -2 && interactive) {

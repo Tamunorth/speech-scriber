@@ -2,6 +2,8 @@
 #include "whisper.h"
 #include <iostream>
 #include <cstring>
+#include <cmath>
+#include <algorithm>
 
 struct Transcriber::Impl {
     struct whisper_context* ctx = nullptr;
@@ -33,25 +35,14 @@ Transcriber::Transcriber(const std::string& modelPath, bool useCuda)
     m_impl->params.suppress_blank   = true;
     m_impl->params.suppress_nst     = true;
     m_impl->params.no_context       = true;
-    m_impl->params.entropy_thold    = 2.4f;
+    m_impl->params.entropy_thold    = 2.0f;
 
-    // Condition the decoder on sermon/scripture vocabulary.
-    // This helps Whisper recognise Bible book names, theological terms,
-    // and common sermon phrases instead of mishearing them.
+    // Vocabulary hints only — book names help Whisper spell them correctly.
+    // NO example sentences — they cause hallucination on music/silence.
     m_impl->params.initial_prompt =
-        "Sermon transcription. The speaker is a pastor preaching from the Bible. "
-        "Scripture references include Genesis, Exodus, Leviticus, Numbers, Deuteronomy, "
-        "Joshua, Judges, Ruth, First Samuel, Second Samuel, First Kings, Second Kings, "
-        "First Chronicles, Second Chronicles, Ezra, Nehemiah, Esther, Job, Psalms, "
-        "Proverbs, Ecclesiastes, Song of Solomon, Isaiah, Jeremiah, Lamentations, "
-        "Ezekiel, Daniel, Hosea, Joel, Amos, Obadiah, Jonah, Micah, Nahum, Habakkuk, "
-        "Zephaniah, Haggai, Zechariah, Malachi, Matthew, Mark, Luke, John, Acts, Romans, "
-        "First Corinthians, Second Corinthians, Galatians, Ephesians, Philippians, "
-        "Colossians, First Thessalonians, Second Thessalonians, First Timothy, "
-        "Second Timothy, Titus, Philemon, Hebrews, James, First Peter, Second Peter, "
-        "First John, Second John, Third John, Jude, Revelation. "
-        "Common phrases: chapter, verse, the Bible says, let us read, turn to, "
-        "the Word of God, the Lord says, scripture, amen.";
+        "Nehemiah, Deuteronomy, Ecclesiastes, Habakkuk, Zephaniah, Thessalonians, "
+        "Leviticus, Obadiah, Philemon, Colossians, Philippians, Galatians, "
+        "Lamentations, Zechariah, Malachi, Corinthians, Ephesians.";
 
     std::cout << "  Whisper model loaded successfully.\n";
 }
@@ -91,8 +82,26 @@ std::vector<Transcriber::Segment> Transcriber::transcribe(
     // Set language if different
     m_impl->params.language = language.c_str();
 
+    // RMS-normalize audio to target -20 dBFS for consistent ASR input levels.
+    // Prevents quiet mics from producing silence and loud mics from clipping.
+    std::vector<float> normalized(audio);
+    {
+        double sumSq = 0.0;
+        for (float s : normalized) sumSq += (double)s * s;
+        float rms = static_cast<float>(std::sqrt(sumSq / normalized.size()));
+        constexpr float targetRMS = 0.1f; // ~-20 dBFS
+        if (rms > 1e-6f) {
+            float gain = targetRMS / rms;
+            gain = std::min(gain, 10.0f); // cap at 20 dB boost
+            for (float& s : normalized) {
+                s *= gain;
+                s = std::clamp(s, -1.0f, 1.0f);
+            }
+        }
+    }
+
     // Run inference
-    int ret = whisper_full(m_impl->ctx, m_impl->params, audio.data(), audio.size());
+    int ret = whisper_full(m_impl->ctx, m_impl->params, normalized.data(), normalized.size());
     if (ret != 0) {
         return segments;
     }
