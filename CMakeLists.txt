@@ -30,6 +30,7 @@ set(SOURCES
     src/audio_capture.cpp
     src/whisper_transcriber.cpp
     src/qwen_transcriber.cpp
+    src/voxtral_transcriber.cpp
     src/bible_db.cpp
     src/verse_matcher.cpp
     src/phonetic.cpp
@@ -43,6 +44,7 @@ set(HEADERS
     include/transcriber.h
     include/whisper_transcriber.h
     include/qwen_transcriber.h
+    include/voxtral_transcriber.h
     include/bible_db.h
     include/verse_matcher.h
     include/phonetic.h
