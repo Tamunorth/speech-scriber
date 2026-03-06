@@ -2,6 +2,7 @@
 #include "transcriber_interface.h"
 #include "whisper_transcriber.h"
 #include "qwen_transcriber.h"
+#include "voxtral_transcriber.h"
 #include "transcriber.h"
 #include "bible_db.h"
 #include "verse_matcher.h"
@@ -527,6 +528,9 @@ int main(int argc, char* argv[]) {
         std::string qwenModel = whisperModel; // reuse --model for now
         if (!jsonOutput) std::cout << "  Loading Qwen3-ASR model: " << qwenModel << "\n";
         transcriber = std::make_unique<QwenTranscriber>(qwenModel, useCuda);
+    } else if (engine == "voxtral") {
+        if (!jsonOutput) std::cout << "  Loading Voxtral model: " << whisperModel << "\n";
+        transcriber = std::make_unique<VoxtralTranscriber>(whisperModel, useCuda);
     } else {
         // Default: whisper
         if (!jsonOutput) std::cout << "  Loading Whisper model: " << whisperModel << "\n";
