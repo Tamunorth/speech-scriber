@@ -27,15 +27,18 @@
 #include <set>
 #include <algorithm>
 #include <memory>
+#include <array>
+#include <deque>
+#include <mutex>
 
 #ifdef _WIN32
 #include <conio.h>
 #include <windows.h>
 #endif
 
-static const float UPDATE_INTERVAL_MS = 500.0f;
+// ── Constants ────────────────────────────────────────────
 static const float SILENCE_THRESHOLD = 0.005f;
-static const int   SILENCE_STREAK_MAX = 10;
+static const int   SAMPLE_RATE       = 16000;
 
 static std::atomic<bool> g_running{true};
 
@@ -43,11 +46,119 @@ void signalHandler(int) {
     g_running.store(false);
 }
 
-float computeRMS(const std::vector<float>& audio) {
-    if (audio.empty()) return 0.0f;
+// ── SPSC Queue ───────────────────────────────────────────
+// Lock-free single-producer / single-consumer queue.
+template<typename T, size_t Capacity = 256>
+class SPSCQueue {
+    std::array<T, Capacity> m_data;
+    std::atomic<size_t> m_head{0};
+    std::atomic<size_t> m_tail{0};
+public:
+    bool push(T&& item) {
+        size_t head = m_head.load(std::memory_order_relaxed);
+        size_t next = (head + 1) % Capacity;
+        if (next == m_tail.load(std::memory_order_acquire)) return false; // full
+        m_data[head] = std::move(item);
+        m_head.store(next, std::memory_order_release);
+        return true;
+    }
+    bool pop(T& item) {
+        size_t tail = m_tail.load(std::memory_order_relaxed);
+        if (tail == m_head.load(std::memory_order_acquire)) return false; // empty
+        item = std::move(m_data[tail]);
+        m_tail.store((tail + 1) % Capacity, std::memory_order_release);
+        return true;
+    }
+};
+
+// ── Pipeline Message Types ───────────────────────────────
+struct AudioChunk {
+    std::vector<float> audio;
+    float rms;
+};
+
+struct TranscriptResult {
+    std::string text;
+    std::vector<TranscriptSegment> segments;
+    int speaker = -1;
+};
+
+// ── TranscriptAccumulator ────────────────────────────────
+// Rolling window of recent transcript segments for verse search context.
+class TranscriptAccumulator {
+    std::deque<std::pair<std::chrono::steady_clock::time_point, std::string>> m_segments;
+    static constexpr int WINDOW_SECONDS = 10;
+public:
+    void add(const std::string& text) {
+        auto now = std::chrono::steady_clock::now();
+        m_segments.push_back({now, text});
+        // Evict old segments
+        auto cutoff = now - std::chrono::seconds(WINDOW_SECONDS);
+        while (!m_segments.empty() && m_segments.front().first < cutoff) {
+            m_segments.pop_front();
+        }
+    }
+    std::string getContext() const {
+        std::string result;
+        for (auto& [_, text] : m_segments) {
+            if (!result.empty()) result += ' ';
+            result += text;
+        }
+        return result;
+    }
+};
+
+// ── Overlap Deduplication ────────────────────────────────
+static std::vector<std::string> splitWords(const std::string& s) {
+    std::vector<std::string> words;
+    std::istringstream iss(s);
+    std::string w;
+    while (iss >> w) words.push_back(w);
+    return words;
+}
+
+static std::string deduplicateOverlap(const std::string& previous, const std::string& current) {
+    if (previous.empty()) return current;
+
+    auto prevWords = splitWords(previous);
+    auto currWords = splitWords(current);
+
+    if (prevWords.empty() || currWords.empty()) return current;
+
+    // Find longest suffix of prevWords that matches prefix of currWords
+    size_t maxOverlap = std::min(prevWords.size(), currWords.size());
+    size_t bestOverlap = 0;
+
+    for (size_t len = 1; len <= maxOverlap; ++len) {
+        bool match = true;
+        for (size_t j = 0; j < len; ++j) {
+            if (prevWords[prevWords.size() - len + j] != currWords[j]) {
+                match = false;
+                break;
+            }
+        }
+        if (match) bestOverlap = len;
+    }
+
+    // Return current with overlapping prefix removed
+    std::string result;
+    for (size_t i = bestOverlap; i < currWords.size(); ++i) {
+        if (!result.empty()) result += ' ';
+        result += currWords[i];
+    }
+    return result;
+}
+
+// ── Utility Functions ────────────────────────────────────
+float computeRMS(const float* data, size_t count) {
+    if (count == 0) return 0.0f;
     double sum = 0.0;
-    for (float s : audio) sum += (double)s * s;
-    return static_cast<float>(std::sqrt(sum / audio.size()));
+    for (size_t i = 0; i < count; ++i) sum += (double)data[i] * data[i];
+    return static_cast<float>(std::sqrt(sum / count));
+}
+
+float computeRMS(const std::vector<float>& audio) {
+    return computeRMS(audio.data(), audio.size());
 }
 
 std::string getTimestamp() {
@@ -306,16 +417,19 @@ int main(int argc, char* argv[]) {
         return out;
     };
 
-    // Helper: emit a JSON line to stdout
+    // Thread-safe JSON emission — stdout writes are atomic per-line with flush,
+    // but we add a mutex for safety with multi-threaded access.
+    std::mutex jsonMutex;
     auto emitJson = [&](const std::string& type, const std::string& payload) {
         if (jsonOutput) {
+            std::lock_guard<std::mutex> lock(jsonMutex);
             std::cout << "{\"type\":\"" << type << "\"," << payload << "}\n" << std::flush;
         }
     };
 
     // ── List mics mode ──
     if (listMics) {
-        AudioCapture audioTmp(16000, 6.0f);
+        AudioCapture audioTmp(SAMPLE_RATE, 6.0f);
         auto devices = audioTmp.listDevices();
         std::cout << "[";
         for (size_t i = 0; i < devices.size(); i++) {
@@ -356,7 +470,7 @@ int main(int argc, char* argv[]) {
   \___ \ / _ \ '__| '_ ` _ \ / _ \| '_ \\___ \ / __| '__| | '_ \ / _ \
    ___) |  __/ |  | | | | | | (_) | | | |___) | (__| |  | | |_) |  __/
   |____/ \___|_|  |_| |_| |_|\___/|_| |_|____/ \___|_|  |_|_.__/ \___|
-                                                              v0.1
+                                                              v0.2
     )" << "\n";
     } // end if (!jsonOutput)
 
@@ -453,7 +567,7 @@ int main(int argc, char* argv[]) {
     bool useNdi = !ndiSource.empty();
 
     if (useNdi) {
-        ndiCapture = std::make_unique<NdiAudioCapture>(16000, 6.0f);
+        ndiCapture = std::make_unique<NdiAudioCapture>(SAMPLE_RATE, 6.0f);
         if (!ndiCapture->initialize()) {
             std::cerr << "  Error: NDI runtime not available.\n";
             emitJson("error", "\"message\":\"NDI runtime not available\"");
@@ -475,7 +589,7 @@ int main(int argc, char* argv[]) {
 #endif
 
     // PortAudio mic — used when no NDI source is specified
-    AudioCapture audio(16000, 6.0f);
+    AudioCapture audio(SAMPLE_RATE, 6.0f);
 
     if (!useNdi) {
         if (micDevice == -2 && interactive) {
@@ -493,6 +607,21 @@ int main(int argc, char* argv[]) {
             return 1;
         }
     }
+
+    // Lambda to get audio window from the active source
+    auto getAudioWindow = [&]() -> std::vector<float> {
+#ifdef HAS_NDI
+        if (useNdi) return ndiCapture->getAudioWindow();
+#endif
+        return audio.getAudioWindow();
+    };
+
+    auto isAudioRunning = [&]() -> bool {
+#ifdef HAS_NDI
+        if (useNdi) return ndiCapture->isRunning();
+#endif
+        return audio.isRunning();
+    };
 
     // ── 6. UI ──
     UICards ui;
@@ -519,7 +648,7 @@ int main(int argc, char* argv[]) {
         versesLog << "=== Detected Bible Verses - " << timestamp << " ===\n\n";
     }
 
-    // ── Main loop ──
+    // ── Print status ──
     if (!jsonOutput) {
         clearScreen();
         std::cout << "=== SERMON SCRIBE - LISTENING ===\n";
@@ -531,105 +660,234 @@ int main(int argc, char* argv[]) {
     }
     emitJson("listening", "\"transcriptFile\":\"" + jsonEscape(transcriptFile) + "\"");
 
-    std::vector<VerseMatch> currentMatches;
-    std::string currentTranscript;
-    std::string fullTranscript;
-    std::string lastLoggedTranscript;
-    int silenceStreak = 0;
-    std::string lastTopVerse;
-    int currentSpeaker = -1;
-    int lastEmittedSpeaker = -1;
+    // ══════════════════════════════════════════════════════
+    // ══  4-Thread Pipeline Architecture                 ══
+    // ══════════════════════════════════════════════════════
+    //
+    //  Thread 1 (Audio)     --SPSC-->  Thread 2 (Transcription)
+    //  Thread 2 (Transcr.)  --SPSC-->  Thread 3 (Verse Search)
+    //  Thread 3 (Verse)     --mutex->  Thread 4 (UI / main)
+    //
 
-    while (g_running.load()) {
-#ifdef HAS_NDI
-        auto audioWindow = useNdi ? ndiCapture->getAudioWindow() : audio.getAudioWindow();
-#else
-        auto audioWindow = audio.getAudioWindow();
-#endif
+    // ── Inter-thread queues ──
+    SPSCQueue<AudioChunk, 64>       audioToTranscriptQueue;
+    SPSCQueue<TranscriptResult, 64> transcriptToVerseQueue;
 
-        float rms = computeRMS(audioWindow);
-        if (rms < SILENCE_THRESHOLD) {
-            silenceStreak++;
-            if (silenceStreak > SILENCE_STREAK_MAX) {
-                if (headless && silenceStreak == SILENCE_STREAK_MAX + 1) {
-                    std::cout << ">> [silence]\r" << std::flush;
+    // ── Shared state for UI (protected by mutex) ──
+    std::mutex uiMutex;
+    std::vector<VerseMatch> sharedMatches;
+    std::string sharedTranscript;
+
+    // ──────────────────────────────────────────────────────
+    // Thread 1: Audio — accumulates 2s chunks with 500ms overlap
+    // ──────────────────────────────────────────────────────
+    std::thread audioThread([&]() {
+        // For PortAudio we can use getNewAudio() for incremental reads.
+        // For NDI (and as fallback) we use getAudioWindow() with time-based sending.
+        // Both paths send ~2.5s chunks (2s new + 500ms overlap) to the transcriber.
+
+        const size_t CHUNK_SAMPLES   = 2 * SAMPLE_RATE;   // 2s = 32000 samples
+        const size_t OVERLAP_SAMPLES = SAMPLE_RATE / 2;    // 500ms = 8000 samples
+
+        std::vector<float> overlapBuffer(OVERLAP_SAMPLES, 0.0f);
+        std::vector<float> accumBuffer;
+        accumBuffer.reserve(96000); // 6s max
+
+        if (!useNdi) {
+            // ── PortAudio path: use getNewAudio() for incremental reads ──
+            while (g_running.load(std::memory_order_relaxed)) {
+                float tempBuf[4800]; // 300ms at 16kHz
+                size_t got = audio.getNewAudio(tempBuf, 4800);
+                if (got == 0) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    continue;
                 }
-                std::this_thread::sleep_for(
-                    std::chrono::milliseconds(static_cast<int>(UPDATE_INTERVAL_MS)));
-                continue;
+                accumBuffer.insert(accumBuffer.end(), tempBuf, tempBuf + got);
+
+                // Send when we have 2s of new audio
+                if (accumBuffer.size() >= CHUNK_SAMPLES) {
+                    AudioChunk chunk;
+                    // Prepend overlap from previous chunk
+                    chunk.audio.reserve(overlapBuffer.size() + accumBuffer.size());
+                    chunk.audio.insert(chunk.audio.end(), overlapBuffer.begin(), overlapBuffer.end());
+                    chunk.audio.insert(chunk.audio.end(), accumBuffer.begin(), accumBuffer.end());
+
+                    chunk.rms = computeRMS(chunk.audio);
+
+                    // Save last 500ms as overlap for next chunk
+                    if (accumBuffer.size() >= OVERLAP_SAMPLES) {
+                        overlapBuffer.assign(accumBuffer.end() - OVERLAP_SAMPLES, accumBuffer.end());
+                    }
+
+                    audioToTranscriptQueue.push(std::move(chunk));
+                    accumBuffer.clear();
+                }
             }
         } else {
-            silenceStreak = 0;
-        }
+            // ── NDI / fallback path: use getAudioWindow() with time-based sending ──
+            auto lastSend = std::chrono::steady_clock::now();
+            const size_t SEND_SAMPLES = CHUNK_SAMPLES + OVERLAP_SAMPLES; // 2.5s = 40000
 
-        auto segments = transcriber->transcribe(audioWindow, language);
-        if (!segments.empty()) {
-            currentTranscript.clear();
-            for (auto& seg : segments) {
-                currentTranscript += seg.text + " ";
+            while (g_running.load(std::memory_order_relaxed)) {
+                auto now = std::chrono::steady_clock::now();
+                auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastSend);
+
+                // Accumulate for 2 seconds before sending
+                if (elapsed.count() < 2000) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    continue;
+                }
+
+                auto window = getAudioWindow();
+                if (window.empty()) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    continue;
+                }
+
+                // Extract the most recent 2.5s (with 500ms overlap)
+                AudioChunk chunk;
+                if (window.size() > SEND_SAMPLES) {
+                    chunk.audio.assign(window.end() - SEND_SAMPLES, window.end());
+                } else {
+                    chunk.audio = std::move(window);
+                }
+
+                chunk.rms = computeRMS(chunk.audio);
+                audioToTranscriptQueue.push(std::move(chunk));
+                lastSend = now;
             }
+        }
+    });
 
-            std::string trimmed = currentTranscript;
-            while (!trimmed.empty() && trimmed.front() == ' ') trimmed.erase(trimmed.begin());
-            while (!trimmed.empty() && trimmed.back() == ' ') trimmed.pop_back();
+    // ──────────────────────────────────────────────────────
+    // Thread 2: Transcription — runs ASR engine on audio chunks
+    // ──────────────────────────────────────────────────────
+    std::thread transcriptionThread([&]() {
+        std::string previousTranscript;
+        int lastEmittedSpeaker = -1;
 
-            if (trimmed.size() <= 3) {
-                std::this_thread::sleep_for(
-                    std::chrono::milliseconds(static_cast<int>(UPDATE_INTERVAL_MS)));
+        while (g_running.load(std::memory_order_relaxed)) {
+            AudioChunk chunk;
+            if (!audioToTranscriptQueue.pop(chunk)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 continue;
             }
 
-            if (transcriptLog.is_open() && currentTranscript != lastLoggedTranscript) {
-                transcriptLog << "[" << getTimeStr() << "] " << trimmed << "\n";
-                transcriptLog.flush();
-                lastLoggedTranscript = currentTranscript;
+            // Skip silence — no point running ASR on quiet audio
+            if (chunk.rms < SILENCE_THRESHOLD) {
+                continue;
             }
 
-            fullTranscript += trimmed + " ";
+            auto segments = transcriber->transcribe(chunk.audio, language);
+            if (segments.empty()) continue;
 
-            // Speaker diarization (runs on the same audio window)
+            TranscriptResult result;
+            for (auto& seg : segments) {
+                result.text += seg.text + " ";
+            }
+            result.segments = std::move(segments);
+
+            // Trim whitespace
+            while (!result.text.empty() && result.text.front() == ' ')
+                result.text.erase(result.text.begin());
+            while (!result.text.empty() && result.text.back() == ' ')
+                result.text.pop_back();
+
+            if (result.text.size() <= 3) continue;
+
+            // Deduplicate overlap with previous transcript
+            std::string deduplicated = deduplicateOverlap(previousTranscript, result.text);
+            previousTranscript = result.text;
+
+            // Use the deduplicated text if non-empty; otherwise the entire
+            // chunk was overlap (skip it).
+            if (!deduplicated.empty()) {
+                result.text = deduplicated;
+            }
+
+            // Speaker diarization (runs on the audio chunk)
             if (useDiarize && diarizer.isReady()) {
-                auto spkResult = diarizer.process(audioWindow);
-                currentSpeaker = spkResult.speakerId;
+                auto spkResult = diarizer.process(chunk.audio);
+                result.speaker = spkResult.speakerId;
 
                 // Emit speaker_change event when speaker switches
-                if (jsonOutput && currentSpeaker != lastEmittedSpeaker && currentSpeaker >= 0) {
+                if (jsonOutput && result.speaker != lastEmittedSpeaker && result.speaker >= 0) {
                     emitJson("speaker_change",
-                        "\"speaker\":" + std::to_string(currentSpeaker) +
+                        "\"speaker\":" + std::to_string(result.speaker) +
                         ",\"totalSpeakers\":" + std::to_string(diarizer.numSpeakers()) +
                         ",\"confidence\":" + std::to_string(spkResult.confidence));
-                    lastEmittedSpeaker = currentSpeaker;
+                    lastEmittedSpeaker = result.speaker;
                 }
+            }
+
+            transcriptToVerseQueue.push(std::move(result));
+        }
+    });
+
+    // ──────────────────────────────────────────────────────
+    // Thread 3: Verse Search — matches transcripts to Bible verses
+    // ──────────────────────────────────────────────────────
+    std::thread verseSearchThread([&]() {
+        std::string lastLoggedTranscript;
+        std::string lastTopVerse;
+        std::string fullTranscript;
+        TranscriptAccumulator accumulator;
+
+        while (g_running.load(std::memory_order_relaxed)) {
+            TranscriptResult transcript;
+            if (!transcriptToVerseQueue.pop(transcript)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                continue;
+            }
+
+            // Add to rolling context window
+            accumulator.add(transcript.text);
+            fullTranscript += transcript.text + " ";
+
+            // Log transcript to file
+            if (transcriptLog.is_open() && transcript.text != lastLoggedTranscript) {
+                transcriptLog << "[" << getTimeStr() << "] " << transcript.text << "\n";
+                transcriptLog.flush();
+                lastLoggedTranscript = transcript.text;
             }
 
             // Emit transcript JSON
             if (jsonOutput) {
-                std::string payload = "\"text\":\"" + jsonEscape(trimmed) + "\"";
-                if (currentSpeaker >= 0) {
-                    payload += ",\"speaker\":" + std::to_string(currentSpeaker);
+                std::string payload = "\"text\":\"" + jsonEscape(transcript.text) + "\"";
+                if (transcript.speaker >= 0) {
+                    payload += ",\"speaker\":" + std::to_string(transcript.speaker);
                 }
                 emitJson("transcript", payload);
             }
 
-            if (trimmed.size() > 10) {
-                currentMatches = matcher.findMatches(trimmed, 5);
+            // Update shared transcript for UI (even without verse match)
+            {
+                std::lock_guard<std::mutex> lock(uiMutex);
+                sharedTranscript = transcript.text;
+            }
 
-                if (!currentMatches.empty() && currentMatches[0].score > 0.82f) {
-                    std::string topVerse = currentMatches[0].verse->book + " " +
-                        std::to_string(currentMatches[0].verse->chapter) + ":" +
-                        std::to_string(currentMatches[0].verse->verse);
+            // Search for verses using rolling context window
+            std::string context = accumulator.getContext();
+            if (context.size() > 10) {
+                auto matches = matcher.findMatches(context, 5);
 
+                if (!matches.empty() && matches[0].score > 0.82f) {
+                    std::string topVerse = matches[0].verse->book + " " +
+                        std::to_string(matches[0].verse->chapter) + ":" +
+                        std::to_string(matches[0].verse->verse);
+
+                    // Log new verse detections
                     if (topVerse != lastTopVerse) {
                         lastTopVerse = topVerse;
                         if (versesLog.is_open()) {
                             versesLog << "[" << getTimeStr() << "] "
                                       << topVerse << " ("
-                                      << currentMatches[0].verse->translation
+                                      << matches[0].verse->translation
                                       << ") - score: "
                                       << std::fixed << std::setprecision(2)
-                                      << currentMatches[0].score << "\n"
-                                      << "  Transcript: \"" << trimmed << "\"\n"
-                                      << "  Verse: \"" << currentMatches[0].verse->text << "\"\n\n";
+                                      << matches[0].score << "\n"
+                                      << "  Transcript: \"" << transcript.text << "\"\n"
+                                      << "  Verse: \"" << matches[0].verse->text << "\"\n\n";
                             versesLog.flush();
                         }
                     }
@@ -638,8 +896,8 @@ int main(int argc, char* argv[]) {
                     if (jsonOutput) {
                         std::ostringstream matchJson;
                         matchJson << "\"matches\":[";
-                        for (size_t mi = 0; mi < currentMatches.size(); mi++) {
-                            auto& m = currentMatches[mi];
+                        for (size_t mi = 0; mi < matches.size(); mi++) {
+                            auto& m = matches[mi];
                             if (mi > 0) matchJson << ",";
                             matchJson << "{"
                                 << "\"book\":\"" << jsonEscape(m.verse->book) << "\","
@@ -650,37 +908,71 @@ int main(int argc, char* argv[]) {
                                 << "\"score\":" << std::fixed << std::setprecision(3) << m.score
                                 << "}";
                         }
-                        matchJson << "],\"transcript\":\"" << jsonEscape(trimmed) << "\"";
-                        if (currentSpeaker >= 0) {
-                            matchJson << ",\"speaker\":" << currentSpeaker;
+                        matchJson << "],\"transcript\":\"" << jsonEscape(transcript.text) << "\"";
+                        if (transcript.speaker >= 0) {
+                            matchJson << ",\"speaker\":" << transcript.speaker;
                         }
                         emitJson("verses", matchJson.str());
+                    }
+
+                    // Update shared state for UI thread
+                    {
+                        std::lock_guard<std::mutex> lock(uiMutex);
+                        sharedMatches = matches;
                     }
                 }
             }
         }
 
+        // On shutdown, finalize the transcript log
+        if (transcriptLog.is_open()) {
+            transcriptLog << "\n=== END OF SESSION ===\n";
+            transcriptLog << "\n--- Full Transcript ---\n" << fullTranscript << "\n";
+            transcriptLog.close();
+        }
+        if (versesLog.is_open()) {
+            versesLog << "\n=== END OF SESSION ===\n";
+            versesLog.close();
+        }
+    });
+
+    // ──────────────────────────────────────────────────────
+    // Thread 4: UI (main thread) — renders at ~60fps
+    // ──────────────────────────────────────────────────────
+    while (g_running.load(std::memory_order_relaxed)) {
+        std::vector<VerseMatch> displayMatches;
+        std::string displayTranscript;
+        {
+            std::lock_guard<std::mutex> lock(uiMutex);
+            displayMatches = sharedMatches;
+            displayTranscript = sharedTranscript;
+        }
+
         if (!headless) {
             if (!ui.beginFrame()) break;
-            ui.renderTranscript(currentTranscript);
-            ui.renderVerseCards(currentMatches);
-#ifdef HAS_NDI
-            bool audioRunning = useNdi ? ndiCapture->isRunning() : audio.isRunning();
-#else
-            bool audioRunning = audio.isRunning();
-#endif
-            ui.renderStatus(audioRunning, whisperModel, bibleDB.size());
+            ui.renderTranscript(displayTranscript);
+            ui.renderVerseCards(displayMatches);
+            ui.renderStatus(isAudioRunning(), whisperModel, bibleDB.size());
             ui.endFrame();
         } else {
-            ui.renderTranscript(currentTranscript);
-            if (!currentMatches.empty()) {
-                ui.renderVerseCards(currentMatches);
+            if (!displayTranscript.empty()) {
+                ui.renderTranscript(displayTranscript);
+            }
+            if (!displayMatches.empty()) {
+                ui.renderVerseCards(displayMatches);
             }
         }
 
-        std::this_thread::sleep_for(
-            std::chrono::milliseconds(static_cast<int>(UPDATE_INTERVAL_MS)));
+        std::this_thread::sleep_for(std::chrono::milliseconds(16)); // ~60fps
     }
+
+    // ── Shutdown ──
+    g_running.store(false);
+
+    // Join all pipeline threads
+    if (audioThread.joinable()) audioThread.join();
+    if (transcriptionThread.joinable()) transcriptionThread.join();
+    if (verseSearchThread.joinable()) verseSearchThread.join();
 
 #ifdef HAS_NDI
     if (useNdi) {
@@ -692,16 +984,6 @@ int main(int argc, char* argv[]) {
 #else
     audio.stop();
 #endif
-
-    if (transcriptLog.is_open()) {
-        transcriptLog << "\n=== END OF SESSION ===\n";
-        transcriptLog << "\n--- Full Transcript ---\n" << fullTranscript << "\n";
-        transcriptLog.close();
-    }
-    if (versesLog.is_open()) {
-        versesLog << "\n=== END OF SESSION ===\n";
-        versesLog.close();
-    }
 
     std::cout << "\n\n  Transcript saved: " << transcriptFile;
     std::cout << "\n  Verses saved: " << versesFile;
