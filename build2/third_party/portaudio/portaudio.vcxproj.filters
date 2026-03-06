@@ -1,0 +1,170 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_allocation.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_converters.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_cpuload.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_debugprint.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_dither.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_front.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_process.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_ringbuffer.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_stream.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_trace.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\os\win\pa_win_coinitialize.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\os\win\pa_win_hostapis.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\os\win\pa_win_util.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\os\win\pa_win_version.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\os\win\pa_win_waveformat.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\os\win\pa_x86_plain_converters.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\hostapi\dsound\pa_win_ds.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\hostapi\dsound\pa_win_ds_dynlink.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\hostapi\wmme\pa_win_wmme.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\hostapi\wasapi\pa_win_wasapi.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\os\win\pa_win_wdmks_utils.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\hostapi\wdmks\pa_win_wdmks.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_allocation.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_converters.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_cpuload.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_debugprint.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_dither.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_endianness.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_hostapi.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_memorybarrier.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_process.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_ringbuffer.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_stream.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_trace.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_types.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\common\pa_util.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\os\win\pa_win_coinitialize.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\os\win\pa_win_util.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\os\win\pa_win_version.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\os\win\pa_win_wdmks_utils.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\os\win\pa_x86_plain_converters.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\src\hostapi\dsound\pa_win_ds_dynlink.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\include\portaudio.h">
+      <Filter>Public Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\include\pa_win_waveformat.h">
+      <Filter>Public Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\include\pa_win_ds.h">
+      <Filter>Public Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\include\pa_win_wmme.h">
+      <Filter>Public Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\include\pa_win_wasapi.h">
+      <Filter>Public Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\include\pa_win_wdmks.h">
+      <Filter>Public Header Files</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <CustomBuild Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\CMakeLists.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="C:\Users\davie\dev\sermon-scribe\build2\third_party\portaudio\portaudio.def">
+      <Filter>Source Files</Filter>
+    </None>
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="Header Files">
+      <UniqueIdentifier>{E49F7F35-962D-3E88-BC37-06EC7EB7AB47}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Public Header Files">
+      <UniqueIdentifier>{8C7D6DE4-F7B7-3911-B007-8376E6955E80}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Source Files">
+      <UniqueIdentifier>{54E63A8A-9362-3034-883E-9B61C9646DC8}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+</Project>

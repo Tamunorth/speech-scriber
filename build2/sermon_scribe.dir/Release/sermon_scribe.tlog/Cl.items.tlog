@@ -1,0 +1,9 @@
+C:\Users\davie\dev\sermon-scribe\src\main.cpp;C:\Users\davie\dev\sermon-scribe\build2\sermon_scribe.dir\Release\main.obj
+C:\Users\davie\dev\sermon-scribe\src\audio_capture.cpp;C:\Users\davie\dev\sermon-scribe\build2\sermon_scribe.dir\Release\audio_capture.obj
+C:\Users\davie\dev\sermon-scribe\src\transcriber.cpp;C:\Users\davie\dev\sermon-scribe\build2\sermon_scribe.dir\Release\transcriber.obj
+C:\Users\davie\dev\sermon-scribe\src\bible_db.cpp;C:\Users\davie\dev\sermon-scribe\build2\sermon_scribe.dir\Release\bible_db.obj
+C:\Users\davie\dev\sermon-scribe\src\verse_matcher.cpp;C:\Users\davie\dev\sermon-scribe\build2\sermon_scribe.dir\Release\verse_matcher.obj
+C:\Users\davie\dev\sermon-scribe\src\phonetic.cpp;C:\Users\davie\dev\sermon-scribe\build2\sermon_scribe.dir\Release\phonetic.obj
+C:\Users\davie\dev\sermon-scribe\src\ui_cards.cpp;C:\Users\davie\dev\sermon-scribe\build2\sermon_scribe.dir\Release\ui_cards.obj
+C:\Users\davie\dev\sermon-scribe\src\speaker_diarizer.cpp;C:\Users\davie\dev\sermon-scribe\build2\sermon_scribe.dir\Release\speaker_diarizer.obj
+C:\Users\davie\dev\sermon-scribe\src\ndi_audio_capture.cpp;C:\Users\davie\dev\sermon-scribe\build2\sermon_scribe.dir\Release\ndi_audio_capture.obj

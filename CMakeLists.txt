@@ -28,7 +28,8 @@ add_subdirectory(third_party/json)
 set(SOURCES
     src/main.cpp
     src/audio_capture.cpp
-    src/transcriber.cpp
+    src/whisper_transcriber.cpp
+    src/qwen_transcriber.cpp
     src/bible_db.cpp
     src/verse_matcher.cpp
     src/phonetic.cpp
@@ -38,7 +39,10 @@ set(SOURCES
 
 set(HEADERS
     include/audio_capture.h
+    include/transcriber_interface.h
     include/transcriber.h
+    include/whisper_transcriber.h
+    include/qwen_transcriber.h
     include/bible_db.h
     include/verse_matcher.h
     include/phonetic.h

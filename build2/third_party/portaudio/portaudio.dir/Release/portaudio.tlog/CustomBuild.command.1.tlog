@@ -1,0 +1,10 @@
+^C:\USERS\DAVIE\DEV\SERMON-SCRIBE\THIRD_PARTY\PORTAUDIO\CMAKELISTS.TXT
+setlocal
+"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SC:/Users/davie/dev/sermon-scribe -BC:/Users/davie/dev/sermon-scribe/build2 --check-stamp-file C:/Users/davie/dev/sermon-scribe/build2/third_party/portaudio/CMakeFiles/generate.stamp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd

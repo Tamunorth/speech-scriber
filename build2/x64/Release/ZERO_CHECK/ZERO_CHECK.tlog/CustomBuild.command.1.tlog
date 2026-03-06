@@ -1,0 +1,10 @@
+^C:\USERS\DAVIE\DEV\SERMON-SCRIBE\BUILD2\CMAKEFILES\DF68FCCB1115B39961A0B480B7A8B7C7\GENERATE.STAMP.RULE
+setlocal
+"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SC:/Users/davie/dev/sermon-scribe -BC:/Users/davie/dev/sermon-scribe/build2 --check-stamp-list CMakeFiles/generate.stamp.list --vs-solution-file C:/Users/davie/dev/sermon-scribe/build2/SermonScribe.sln
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd

@@ -1,4 +1,7 @@
 #include "audio_capture.h"
+#include "transcriber_interface.h"
+#include "whisper_transcriber.h"
+#include "qwen_transcriber.h"
 #include "transcriber.h"
 #include "bible_db.h"
 #include "verse_matcher.h"
@@ -23,6 +26,7 @@
 #include <sstream>
 #include <set>
 #include <algorithm>
+#include <memory>
 
 #ifdef _WIN32
 #include <conio.h>
@@ -232,6 +236,7 @@ int main(int argc, char* argv[]) {
     bool useDiarize = false;
     std::string diarizeModel;
     float diarizeThreshold = 0.55f;
+    std::string engine = "whisper"; // "whisper", "qwen", or "voxtral"
 
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -251,6 +256,7 @@ int main(int argc, char* argv[]) {
         else if (arg == "--diarize") useDiarize = true;
         else if (arg == "--diarize-model" && i + 1 < argc) { diarizeModel = argv[++i]; useDiarize = true; }
         else if (arg == "--diarize-threshold" && i + 1 < argc) { diarizeThreshold = std::stof(argv[++i]); }
+        else if (arg == "--engine" && i + 1 < argc) engine = argv[++i];
         else if (arg == "--list-mics") { listMics = true; }
 #ifdef HAS_NDI
         else if (arg == "--list-ndi") { listNdi = true; }
@@ -275,6 +281,7 @@ int main(int argc, char* argv[]) {
                       << "  --diarize           Enable speaker diarization\n"
                       << "  --diarize-model <p> Path to speaker embedding ONNX model\n"
                       << "  --diarize-threshold <f> Cosine similarity threshold (default: 0.55)\n"
+                      << "  --engine <name>     ASR engine: whisper, qwen, voxtral (default: whisper)\n"
                       << "  --list-mics         List available microphones as JSON and exit\n"
 #ifdef HAS_NDI
                       << "  --list-ndi          List NDI sources as JSON and exit\n"
@@ -400,19 +407,27 @@ int main(int argc, char* argv[]) {
     matcher.buildIndex(bibleDB, enabledTranslations);
     std::cout << "  Index ready.\n\n";
 
-    // ── 4. Initialize Whisper ──
-    std::cout << "  Loading Whisper model: " << whisperModel << "\n";
-    Transcriber transcriber(whisperModel, useCuda);
+    // ── 4. Initialize ASR engine ──
+    std::unique_ptr<ITranscriber> transcriber;
+    if (engine == "qwen") {
+        std::string qwenModel = whisperModel; // reuse --model for now
+        if (!jsonOutput) std::cout << "  Loading Qwen3-ASR model: " << qwenModel << "\n";
+        transcriber = std::make_unique<QwenTranscriber>(qwenModel, useCuda);
+    } else {
+        // Default: whisper
+        if (!jsonOutput) std::cout << "  Loading Whisper model: " << whisperModel << "\n";
+        transcriber = std::make_unique<WhisperTranscriber>(whisperModel, useCuda);
+    }
     if (!initialPrompt.empty()) {
-        transcriber.setInitialPrompt(initialPrompt);
+        transcriber->setInitialPrompt(initialPrompt);
     }
     if (useVAD) {
         if (vadModel.empty()) {
             vadModel = "third_party/whisper.cpp/models/ggml-silero-v6.2.0.bin";
         }
-        transcriber.enableVAD(vadModel, vadMinSpeechMs);
+        transcriber->enableVAD(vadModel, vadMinSpeechMs);
     }
-    std::cout << "  Whisper ready.\n\n";
+    if (!jsonOutput) std::cout << "  " << transcriber->engineName() << " engine ready.\n\n";
 
     // ── 4b. Speaker diarization (optional) ──
     SpeakerDiarizer diarizer;
@@ -547,7 +562,7 @@ int main(int argc, char* argv[]) {
             silenceStreak = 0;
         }
 
-        auto segments = transcriber.transcribe(audioWindow, language);
+        auto segments = transcriber->transcribe(audioWindow, language);
         if (!segments.empty()) {
             currentTranscript.clear();
             for (auto& seg : segments) {

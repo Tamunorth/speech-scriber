@@ -1,0 +1,19 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\whisper.cpp\ggml\src\ggml-backend-dl.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\davie\dev\sermon-scribe\third_party\whisper.cpp\ggml\src\ggml-backend-reg.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <CustomBuild Include="C:\Users\davie\dev\sermon-scribe\third_party\whisper.cpp\ggml\src\CMakeLists.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="Source Files">
+      <UniqueIdentifier>{54E63A8A-9362-3034-883E-9B61C9646DC8}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+</Project>

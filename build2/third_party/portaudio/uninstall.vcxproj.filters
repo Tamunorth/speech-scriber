@@ -1,0 +1,17 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <CustomBuild Include="C:\Users\davie\dev\sermon-scribe\build2\CMakeFiles\9ffff63b8ddbc494fbbd62002950b552\uninstall.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="C:\Users\davie\dev\sermon-scribe\third_party\portaudio\CMakeLists.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="C:\Users\davie\dev\sermon-scribe\build2\third_party\portaudio\CMakeFiles\uninstall" />
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="CMake Rules">
+      <UniqueIdentifier>{C881CF8F-45A5-3A2F-9A77-44A276717797}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+</Project>
