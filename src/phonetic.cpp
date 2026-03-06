@@ -8,6 +8,12 @@
 
 namespace phonetic {
 
+// ── Compute phonetic code (wrapper) ─────────────────────
+PhoneticCode computeCode(const std::string& word) {
+    auto [p, a] = doubleMetaphone(word);
+    return {p, a};
+}
+
 // ── Soundex ─────────────────────────────────────────────
 std::string soundex(const std::string& word) {
     if (word.empty()) return "";

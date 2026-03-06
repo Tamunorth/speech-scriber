@@ -5,6 +5,7 @@
 #include <sstream>
 #include <cctype>
 #include <numeric>
+#include <unordered_set>
 
 VerseMatcher::VerseMatcher() {}
 
@@ -51,11 +52,20 @@ void VerseMatcher::buildIndex(const BibleDB& db, const std::set<std::string>& en
     m_db = &db;
     m_docs.clear();
     m_docFreq.clear();
+    m_invertedIndex.clear();
+    m_phoneticIndex.clear();
+
+    // Clear LRU cache
+    m_cacheList.clear();
+    m_cacheMap.clear();
 
     auto& verses = db.allVerses();
 
     int totalTerms = 0;
     int indexedCount = 0;
+
+    // Track all unique terms across all docs for phonetic index
+    std::unordered_set<std::string> allTerms;
 
     for (size_t i = 0; i < verses.size(); ++i) {
         // Skip if translation not enabled
@@ -76,12 +86,30 @@ void VerseMatcher::buildIndex(const BibleDB& db, const std::set<std::string>& en
             doc.termFreqs[t]++;
         }
 
-        // Update document frequencies
+        // Build inverted index and per-doc phonetic codes
         for (auto& [term, _] : doc.termFreqs) {
             m_docFreq[term]++;
+            m_invertedIndex[term].push_back(m_docs.size()); // current doc index
+
+            // Store unique terms and their phonetic codes per doc
+            doc.terms.push_back(term);
+            doc.phoneticCodes.push_back(phonetic::computeCode(term));
+
+            allTerms.insert(term);
         }
 
         m_docs.push_back(std::move(doc));
+    }
+
+    // Build phonetic expansion index: phonetic code -> list of terms
+    for (auto& term : allTerms) {
+        auto code = phonetic::computeCode(term);
+        if (!code.primary.empty()) {
+            m_phoneticIndex[code.primary].push_back(term);
+        }
+        if (!code.alternate.empty() && code.alternate != code.primary) {
+            m_phoneticIndex[code.alternate].push_back(term);
+        }
     }
 
     m_totalDocs = indexedCount;
@@ -191,21 +219,62 @@ std::pair<int, int> VerseMatcher::findHighlight(const std::string& query, const 
 std::vector<VerseMatch> VerseMatcher::findMatches(const std::string& transcript, int topN) const {
     if (!m_db || m_docs.empty()) return {};
 
+    // Check LRU cache
+    auto cacheIt = m_cacheMap.find(transcript);
+    if (cacheIt != m_cacheMap.end()) {
+        // Move to front (most recently used)
+        m_cacheList.splice(m_cacheList.begin(), m_cacheList, cacheIt->second);
+        return cacheIt->second->second;
+    }
+
     auto queryTerms = tokenize(transcript);
     if (queryTerms.empty()) return {};
 
     std::string normTranscript = normalize(transcript);
     auto& verses = m_db->allVerses();
 
-    // Score all documents
-    std::vector<VerseMatch> candidates;
-    candidates.reserve(m_docs.size());
+    // Expand query terms with phonetic matches for inverted index lookup
+    std::vector<std::string> expandedQueryTerms = queryTerms;
+    for (auto& term : queryTerms) {
+        auto code = phonetic::computeCode(term);
+        // Look up terms that sound like this query term
+        if (!code.primary.empty()) {
+            auto pit = m_phoneticIndex.find(code.primary);
+            if (pit != m_phoneticIndex.end()) {
+                for (auto& similarTerm : pit->second) {
+                    if (similarTerm != term) {
+                        expandedQueryTerms.push_back(similarTerm);
+                    }
+                }
+            }
+        }
+        if (!code.alternate.empty() && code.alternate != code.primary) {
+            auto pit = m_phoneticIndex.find(code.alternate);
+            if (pit != m_phoneticIndex.end()) {
+                for (auto& similarTerm : pit->second) {
+                    if (similarTerm != term) {
+                        expandedQueryTerms.push_back(similarTerm);
+                    }
+                }
+            }
+        }
+    }
 
-    // First pass: BM25 to get top candidates (fast)
+    // Gather candidate docs via inverted index (only docs with at least one query term)
+    std::unordered_set<size_t> candidateSet;
+    for (auto& term : expandedQueryTerms) {
+        auto it = m_invertedIndex.find(term);
+        if (it != m_invertedIndex.end()) {
+            for (size_t idx : it->second) {
+                candidateSet.insert(idx);
+            }
+        }
+    }
+
+    // Score only candidate docs with BM25
     std::vector<std::pair<float, size_t>> bm25Scores;
-    bm25Scores.reserve(m_docs.size());
-
-    for (size_t i = 0; i < m_docs.size(); ++i) {
+    bm25Scores.reserve(candidateSet.size());
+    for (size_t i : candidateSet) {
         float bm25 = scoreBM25(queryTerms, m_docs[i]);
         if (bm25 > 0.0f) {
             bm25Scores.push_back({bm25, i});
@@ -223,14 +292,62 @@ std::vector<VerseMatch> VerseMatcher::findMatches(const std::string& transcript,
     // Normalize BM25 scores
     float maxBM25 = detailedCount > 0 ? bm25Scores[0].first : 1.0f;
 
+    // Pre-compute query phonetic codes for efficient phonetic scoring
+    std::vector<phonetic::PhoneticCode> queryPhoneticCodes;
+    queryPhoneticCodes.reserve(queryTerms.size());
+    for (auto& qt : queryTerms) {
+        queryPhoneticCodes.push_back(phonetic::computeCode(qt));
+    }
+
+    std::vector<VerseMatch> candidates;
+    candidates.reserve(detailedCount);
+
     for (int i = 0; i < detailedCount; ++i) {
         auto [bm25Raw, docIdx] = bm25Scores[i];
         size_t verseIdx = m_docs[docIdx].verseIdx;
+        auto& doc = m_docs[docIdx];
 
         VerseMatch match;
         match.verse = &verses[verseIdx];
         match.bm25Score = bm25Raw / maxBM25; // Normalize to 0-1
-        match.phoneticScore = scorePhonetic(normTranscript, normalize(verses[verseIdx].text));
+
+        // Phonetic scoring via pre-computed codes (replaces O(n*m) phraseSimilarity)
+        float phoneticTotal = 0.0f;
+        for (size_t qi = 0; qi < queryTerms.size(); ++qi) {
+            float bestMatch = 0.0f;
+            auto& qCode = queryPhoneticCodes[qi];
+
+            // Check each term in this doc using pre-computed codes
+            for (size_t di = 0; di < doc.terms.size(); ++di) {
+                // Exact match is best
+                if (queryTerms[qi] == doc.terms[di]) {
+                    bestMatch = 1.0f;
+                    break;
+                }
+
+                // Compare phonetic codes
+                auto& dCode = doc.phoneticCodes[di];
+                auto codeMatch = [](const std::string& x, const std::string& y) -> float {
+                    if (x.empty() || y.empty()) return 0.0f;
+                    if (x == y) return 1.0f;
+                    int maxLen = std::max(x.size(), y.size());
+                    int matches = 0;
+                    int minLen = std::min(x.size(), y.size());
+                    for (int k = 0; k < minLen; ++k) {
+                        if (x[k] == y[k]) matches++;
+                    }
+                    return static_cast<float>(matches) / maxLen;
+                };
+
+                float sim = codeMatch(qCode.primary, dCode.primary);
+                sim = std::max(sim, codeMatch(qCode.primary, dCode.alternate));
+                sim = std::max(sim, codeMatch(qCode.alternate, dCode.primary));
+                bestMatch = std::max(bestMatch, sim);
+            }
+            phoneticTotal += bestMatch;
+        }
+        match.phoneticScore = queryTerms.empty() ? 0.0f : phoneticTotal / queryTerms.size();
+
         match.editDistScore = scoreEditDist(normTranscript, verses[verseIdx].text);
 
         match.score = m_bm25Weight * match.bm25Score +
@@ -252,6 +369,17 @@ std::vector<VerseMatch> VerseMatcher::findMatches(const std::string& transcript,
     // Return top N
     if ((int)candidates.size() > topN) {
         candidates.resize(topN);
+    }
+
+    // Update LRU cache
+    m_cacheList.emplace_front(transcript, candidates);
+    m_cacheMap[transcript] = m_cacheList.begin();
+
+    // Evict oldest if over capacity
+    if (m_cacheMap.size() > CACHE_MAX) {
+        auto& oldest = m_cacheList.back();
+        m_cacheMap.erase(oldest.first);
+        m_cacheList.pop_back();
     }
 
     return candidates;

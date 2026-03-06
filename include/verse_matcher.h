@@ -1,9 +1,12 @@
 #pragma once
 #include "bible_db.h"
+#include "phonetic.h"
 #include <string>
 #include <vector>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
+#include <list>
 
 struct VerseMatch {
     const BibleVerse* verse;
@@ -38,6 +41,8 @@ private:
         size_t verseIdx;
         std::unordered_map<std::string, int> termFreqs;
         int totalTerms;
+        std::vector<phonetic::PhoneticCode> phoneticCodes; // one per unique term
+        std::vector<std::string> terms; // unique terms in order
     };
 
     std::vector<DocEntry> m_docs;
@@ -55,6 +60,17 @@ private:
     float m_editDistWeight = 0.2f;
 
     const BibleDB* m_db = nullptr;
+
+    // Inverted index: term -> list of doc indices that contain this term
+    std::unordered_map<std::string, std::vector<size_t>> m_invertedIndex;
+
+    // Phonetic code -> list of terms with that code (for fuzzy lookup)
+    std::unordered_map<std::string, std::vector<std::string>> m_phoneticIndex;
+
+    // LRU cache: query string -> cached results
+    mutable std::list<std::pair<std::string, std::vector<VerseMatch>>> m_cacheList;
+    mutable std::unordered_map<std::string, decltype(m_cacheList)::iterator> m_cacheMap;
+    static constexpr size_t CACHE_MAX = 64;
 
     // Internal scoring
     float scoreBM25(const std::vector<std::string>& queryTerms, const DocEntry& doc) const;
