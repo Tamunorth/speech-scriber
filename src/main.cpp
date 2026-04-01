@@ -340,7 +340,7 @@ int main(int argc, char* argv[]) {
     bool jsonOutput = false;
     bool listMics = false;
     std::string initialPrompt; // Empty = use built-in default
-    bool useVAD = true;
+    bool useVAD = false;
     std::string vadModel;
     int vadMinSpeechMs = 250;
 #ifdef HAS_NDI
@@ -997,12 +997,17 @@ int main(int argc, char* argv[]) {
             ui.renderVerseCards(displayMatches);
             ui.renderStatus(isAudioRunning(), whisperModel, bibleDB.size());
             ui.endFrame();
-        } else {
-            if (!displayTranscript.empty()) {
+        } else if (!jsonOutput) {
+            static std::string lastRenderedTranscript;
+            static float lastRenderedScore = -1;
+            if (!displayTranscript.empty() && displayTranscript != lastRenderedTranscript) {
                 ui.renderTranscript(displayTranscript);
+                lastRenderedTranscript = displayTranscript;
             }
-            if (!displayMatches.empty()) {
+            float topScore = displayMatches.empty() ? -1 : displayMatches[0].score;
+            if (!displayMatches.empty() && topScore != lastRenderedScore) {
                 ui.renderVerseCards(displayMatches);
+                lastRenderedScore = topScore;
             }
         }
 
