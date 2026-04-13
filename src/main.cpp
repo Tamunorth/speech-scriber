@@ -13,7 +13,6 @@
 #endif
 
 #include "speaker_diarizer.h"
-#include "demucs_preprocessor.h"
 
 #include <iostream>
 #include <fstream>
@@ -37,6 +36,7 @@
 #define NOMINMAX
 #include <conio.h>
 #include <windows.h>
+#include <tlhelp32.h>
 #endif
 
 // ── Constants ────────────────────────────────────────────
@@ -319,6 +319,52 @@ std::set<std::string> selectTranslations(const std::vector<std::string>& availab
     }
 }
 
+// ── Parent process validation ────────────────────────────
+// Prevents standalone execution — engine must be launched by Vies.
+#ifdef _WIN32
+static bool validateParentProcess() {
+    DWORD parentPid = 0;
+    DWORD myPid = GetCurrentProcessId();
+
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+
+    PROCESSENTRY32 pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32First(snap, &pe)) {
+        do {
+            if (pe.th32ProcessID == myPid) {
+                parentPid = pe.th32ParentProcessID;
+                break;
+            }
+        } while (Process32Next(snap, &pe));
+    }
+
+    if (parentPid == 0) { CloseHandle(snap); return false; }
+
+    // Look up parent's exe name
+    std::string parentName;
+    if (Process32First(snap, &pe)) {
+        do {
+            if (pe.th32ProcessID == parentPid) {
+                parentName = pe.szExeFile;
+                break;
+            }
+        } while (Process32Next(snap, &pe));
+    }
+    CloseHandle(snap);
+
+    // Allow Vies app, debug runners, and common dev tools
+    return parentName == "vies_projection_support.exe"
+        || parentName == "flutter_tester.exe"
+        || parentName == "cmd.exe"
+        || parentName == "powershell.exe"
+        || parentName == "pwsh.exe"
+        || parentName == "bash.exe"
+        || parentName == "conhost.exe";
+}
+#endif
+
 int main(int argc, char* argv[]) {
     std::signal(SIGINT, signalHandler);
     std::signal(SIGTERM, signalHandler);
@@ -326,6 +372,12 @@ int main(int argc, char* argv[]) {
 #ifdef _WIN32
     // Enable UTF-8 console output
     SetConsoleOutputCP(CP_UTF8);
+
+    // Validate parent process — prevent standalone extraction
+    if (!validateParentProcess()) {
+        std::cerr << "This engine must be launched by Vies." << std::endl;
+        return 1;
+    }
 #endif
 
     // ── Parse args ──
@@ -351,8 +403,6 @@ int main(int argc, char* argv[]) {
     std::string diarizeModel;
     float diarizeThreshold = 0.55f;
     std::string engine = "whisper"; // "whisper", "qwen", or "voxtral"
-    bool useDemucs = false;
-    std::string demucsModel;
 
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -373,8 +423,6 @@ int main(int argc, char* argv[]) {
         else if (arg == "--diarize-model" && i + 1 < argc) { diarizeModel = argv[++i]; useDiarize = true; }
         else if (arg == "--diarize-threshold" && i + 1 < argc) { diarizeThreshold = std::stof(argv[++i]); }
         else if (arg == "--engine" && i + 1 < argc) engine = argv[++i];
-        else if (arg == "--demucs") useDemucs = true;
-        else if (arg == "--demucs-model" && i + 1 < argc) { demucsModel = argv[++i]; useDemucs = true; }
         else if (arg == "--list-mics") { listMics = true; }
 #ifdef HAS_NDI
         else if (arg == "--list-ndi") { listNdi = true; }
@@ -400,8 +448,6 @@ int main(int argc, char* argv[]) {
                       << "  --diarize-model <p> Path to speaker embedding ONNX model\n"
                       << "  --diarize-threshold <f> Cosine similarity threshold (default: 0.55)\n"
                       << "  --engine <name>     ASR engine: whisper, qwen, voxtral (default: whisper)\n"
-                      << "  --demucs            Enable Demucs vocal isolation preprocessing\n"
-                      << "  --demucs-model <p>  Path to Demucs ONNX model\n"
                       << "  --list-mics         List available microphones as JSON and exit\n"
 #ifdef HAS_NDI
                       << "  --list-ndi          List NDI sources as JSON and exit\n"
@@ -571,21 +617,6 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // ── 4c. Demucs vocal isolation (optional) ──
-    DemucsPreprocessor demucs;
-    if (useDemucs) {
-        if (demucsModel.empty()) {
-            demucsModel = "models/demucs_htdemucs.onnx";
-        }
-        if (demucs.initialize(demucsModel, useCuda)) {
-            if (!jsonOutput) std::cout << "  Demucs vocal isolation ready.\n\n";
-        } else {
-            std::cerr << "  Warning: Could not initialize Demucs preprocessor.\n";
-            emitJson("error", "\"message\":\"Demucs preprocessor failed to initialize\"");
-            useDemucs = false;
-        }
-    }
-
     // ── 5. Audio capture + mic selection ──
 #ifdef HAS_NDI
     // NDI audio capture — used when --ndi-source is specified
@@ -705,6 +736,9 @@ int main(int argc, char* argv[]) {
     std::vector<VerseMatch> sharedMatches;
     std::string sharedTranscript;
 
+    // ── Pause flag (controlled via stdin commands) ──
+    std::atomic<bool> audioPaused{false};
+
     // ──────────────────────────────────────────────────────
     // Thread 1: Audio — accumulates 2s chunks with 500ms overlap
     // ──────────────────────────────────────────────────────
@@ -746,7 +780,11 @@ int main(int argc, char* argv[]) {
                         overlapBuffer.assign(accumBuffer.end() - OVERLAP_SAMPLES, accumBuffer.end());
                     }
 
-                    audioToTranscriptQueue.push(std::move(chunk));
+                    if (!audioPaused.load(std::memory_order_relaxed)) {
+                        if (!audioToTranscriptQueue.push(std::move(chunk))) {
+                            emitJson("warning", "\"message\":\"Audio queue full, dropping chunk\"");
+                        }
+                    }
                     accumBuffer.clear();
                 }
             }
@@ -780,7 +818,11 @@ int main(int argc, char* argv[]) {
                 }
 
                 chunk.rms = computeRMS(chunk.audio);
-                audioToTranscriptQueue.push(std::move(chunk));
+                if (!audioPaused.load(std::memory_order_relaxed)) {
+                    if (!audioToTranscriptQueue.push(std::move(chunk))) {
+                        emitJson("warning", "\"message\":\"Audio queue full, dropping chunk\"");
+                    }
+                }
                 lastSend = now;
             }
         }
@@ -805,15 +847,7 @@ int main(int argc, char* argv[]) {
                 continue;
             }
 
-            // Demucs vocal isolation — extract vocals before ASR
-            const std::vector<float>* asrAudio = &chunk.audio;
-            std::vector<float> vocalAudio;
-            if (useDemucs && demucs.isReady()) {
-                vocalAudio = demucs.isolateVocals(chunk.audio);
-                asrAudio = &vocalAudio;
-            }
-
-            auto segments = transcriber->transcribe(*asrAudio, language);
+            auto segments = transcriber->transcribe(chunk.audio, language);
             if (segments.empty()) continue;
 
             TranscriptResult result;
@@ -830,8 +864,7 @@ int main(int argc, char* argv[]) {
 
             if (result.text.size() <= 3) continue;
 
-            // Mark as lyrics when Demucs is actively isolating vocals
-            bool isLyrics = useDemucs && demucs.isReady() && transcriber->supportsSongLyrics();
+            bool isLyrics = false;
 
             // Deduplicate overlap with previous transcript
             std::string deduplicated = deduplicateOverlap(previousTranscript, result.text);
@@ -980,7 +1013,37 @@ int main(int argc, char* argv[]) {
     });
 
     // ──────────────────────────────────────────────────────
-    // Thread 4: UI (main thread) — renders at ~60fps
+    // Thread 4: Command reader (stdin) — parses JSON commands from parent
+    // ──────────────────────────────────────────────────────
+    std::thread stdinThread([&]() {
+        std::string line;
+        while (std::getline(std::cin, line) && g_running.load(std::memory_order_relaxed)) {
+            if (line.empty()) continue;
+            // Minimal JSON parsing: look for "command":"<value>"
+            auto cmdPos = line.find("\"command\"");
+            if (cmdPos == std::string::npos) continue;
+            auto colonPos = line.find(':', cmdPos + 9);
+            if (colonPos == std::string::npos) continue;
+            auto q1 = line.find('"', colonPos + 1);
+            auto q2 = line.find('"', q1 + 1);
+            if (q1 == std::string::npos || q2 == std::string::npos) continue;
+            std::string cmd = line.substr(q1 + 1, q2 - q1 - 1);
+
+            if (cmd == "pause") {
+                audioPaused.store(true, std::memory_order_relaxed);
+                emitJson("status", "\"message\":\"Paused\"");
+            } else if (cmd == "resume") {
+                audioPaused.store(false, std::memory_order_relaxed);
+                emitJson("status", "\"message\":\"Listening...\"");
+            } else if (cmd == "quit") {
+                emitJson("status", "\"message\":\"Shutting down\"");
+                g_running.store(false, std::memory_order_relaxed);
+            }
+        }
+    });
+
+    // ──────────────────────────────────────────────────────
+    // Thread 5: UI (main thread) — renders at ~60fps
     // ──────────────────────────────────────────────────────
     while (g_running.load(std::memory_order_relaxed)) {
         std::vector<VerseMatch> displayMatches;
@@ -1021,6 +1084,10 @@ int main(int argc, char* argv[]) {
     if (audioThread.joinable()) audioThread.join();
     if (transcriptionThread.joinable()) transcriptionThread.join();
     if (verseSearchThread.joinable()) verseSearchThread.join();
+    // stdin thread will exit when the pipe closes (parent kills process)
+    if (stdinThread.joinable()) {
+        stdinThread.detach(); // Don't block shutdown waiting for stdin EOF
+    }
 
 #ifdef HAS_NDI
     if (useNdi) {

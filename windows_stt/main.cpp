@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <tlhelp32.h>
 
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -155,8 +156,54 @@ void printUsage() {
 
 // ── Main ─────────────────────────────────────────────────
 
+// ── Parent process validation ────────────────────────────
+static bool validateParentProcess() {
+    DWORD parentPid = 0;
+    DWORD myPid = GetCurrentProcessId();
+
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+
+    PROCESSENTRY32 pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32First(snap, &pe)) {
+        do {
+            if (pe.th32ProcessID == myPid) {
+                parentPid = pe.th32ParentProcessID;
+                break;
+            }
+        } while (Process32Next(snap, &pe));
+    }
+
+    if (parentPid == 0) { CloseHandle(snap); return false; }
+
+    std::string parentName;
+    if (Process32First(snap, &pe)) {
+        do {
+            if (pe.th32ProcessID == parentPid) {
+                parentName = pe.szExeFile;
+                break;
+            }
+        } while (Process32Next(snap, &pe));
+    }
+    CloseHandle(snap);
+
+    return parentName == "vies_projection_support.exe"
+        || parentName == "flutter_tester.exe"
+        || parentName == "cmd.exe"
+        || parentName == "powershell.exe"
+        || parentName == "pwsh.exe"
+        || parentName == "bash.exe"
+        || parentName == "conhost.exe";
+}
+
 int main(int argc, char* argv[]) {
     SetConsoleOutputCP(CP_UTF8);
+
+    if (!validateParentProcess()) {
+        std::cerr << "This engine must be launched by Vies." << std::endl;
+        return 1;
+    }
 
     g_mainThreadId = GetCurrentThreadId();
 
