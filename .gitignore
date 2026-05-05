@@ -9,6 +9,9 @@ third_party/whisper.cpp/models/ggml-*.bin
 build/
 build2/
 
+# Debug symbol files (regenerable from upstream releases)
+*.pdb
+
 # Audio files
 *.wav
 *.mp3
