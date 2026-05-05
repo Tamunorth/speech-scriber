@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(SermonScribe VERSION 0.1.0 LANGUAGES CXX C)
+project(ViesScribe VERSION 0.1.0 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,7 +9,6 @@ option(USE_CUDA "Enable CUDA support for whisper.cpp" ON)
 option(BUILD_GUI "Build with ImGui UI" OFF)
 option(USE_NDI "Enable NDI audio capture (uses dynamic loading, no SDK required)" ON)
 option(USE_DIARIZE "Enable speaker diarization with ONNX Runtime" OFF)
-option(USE_DEMUCS "Enable Demucs vocal isolation preprocessing" OFF)
 
 # ── whisper.cpp ──────────────────────────────────────────
 set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -37,7 +36,6 @@ set(SOURCES
     src/phonetic.cpp
     src/ui_cards.cpp
     src/speaker_diarizer.cpp
-    src/demucs_preprocessor.cpp
 )
 
 set(HEADERS
@@ -52,7 +50,6 @@ set(HEADERS
     include/phonetic.h
     include/ui_cards.h
     include/speaker_diarizer.h
-    include/demucs_preprocessor.h
 )
 
 # ── NDI audio capture (dynamic loading, no SDK needed) ────
@@ -61,25 +58,25 @@ if(USE_NDI)
     list(APPEND HEADERS include/ndi_audio_capture.h)
 endif()
 
-add_executable(sermon_scribe ${SOURCES} ${HEADERS})
+add_executable(vies_scribe ${SOURCES} ${HEADERS})
 
-target_include_directories(sermon_scribe PRIVATE
+target_include_directories(vies_scribe PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/third_party/portaudio/include
 )
 
-target_link_libraries(sermon_scribe PRIVATE
+target_link_libraries(vies_scribe PRIVATE
     whisper
     portaudio
     nlohmann_json::nlohmann_json
 )
 
 if(BUILD_GUI)
-    target_compile_definitions(sermon_scribe PRIVATE HAS_GUI=1)
+    target_compile_definitions(vies_scribe PRIVATE HAS_GUI=1)
 endif()
 
 if(USE_NDI)
-    target_compile_definitions(sermon_scribe PRIVATE HAS_NDI=1)
+    target_compile_definitions(vies_scribe PRIVATE HAS_NDI=1)
     message(STATUS "NDI audio capture: ENABLED (dynamic loading, no SDK required)")
 else()
     message(STATUS "NDI audio capture: DISABLED")
@@ -101,15 +98,15 @@ if(USE_DIARIZE)
         message(FATAL_ERROR "onnxruntime.lib not found in ${ONNXRUNTIME_ROOT}/lib")
     endif()
 
-    target_include_directories(sermon_scribe PRIVATE "${ONNXRUNTIME_ROOT}/include")
-    target_link_libraries(sermon_scribe PRIVATE ${ONNXRUNTIME_LIB})
-    target_compile_definitions(sermon_scribe PRIVATE HAS_DIARIZE=1)
+    target_include_directories(vies_scribe PRIVATE "${ONNXRUNTIME_ROOT}/include")
+    target_link_libraries(vies_scribe PRIVATE ${ONNXRUNTIME_LIB})
+    target_compile_definitions(vies_scribe PRIVATE HAS_DIARIZE=1)
 
     # Copy ONNX Runtime DLL to output directory
     file(GLOB ORT_DLLS "${ONNXRUNTIME_ROOT}/lib/*.dll")
     foreach(dll ${ORT_DLLS})
-        add_custom_command(TARGET sermon_scribe POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dll}" $<TARGET_FILE_DIR:sermon_scribe>)
+        add_custom_command(TARGET vies_scribe POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dll}" $<TARGET_FILE_DIR:vies_scribe>)
     endforeach()
 
     message(STATUS "Speaker diarization: ENABLED (ONNX Runtime at ${ONNXRUNTIME_ROOT})")
@@ -117,25 +114,9 @@ else()
     message(STATUS "Speaker diarization: DISABLED")
 endif()
 
-# ── Demucs vocal isolation ────────────────────────────────
-if(USE_DEMUCS)
-    if(NOT USE_DIARIZE)
-        set(ONNXRUNTIME_ROOT "${CMAKE_SOURCE_DIR}/third_party/onnxruntime" CACHE PATH "ONNX Runtime root directory")
-        if(NOT EXISTS "${ONNXRUNTIME_ROOT}/include/onnxruntime_cxx_api.h")
-            message(FATAL_ERROR "ONNX Runtime not found. Required for Demucs.")
-        endif()
-        find_library(ONNXRUNTIME_LIB onnxruntime PATHS "${ONNXRUNTIME_ROOT}/lib" NO_DEFAULT_PATH)
-        target_include_directories(sermon_scribe PRIVATE "${ONNXRUNTIME_ROOT}/include")
-        target_link_libraries(sermon_scribe PRIVATE ${ONNXRUNTIME_LIB})
-    endif()
-    target_compile_definitions(sermon_scribe PRIVATE HAS_DEMUCS=1)
-    message(STATUS "Demucs vocal isolation: ENABLED")
-else()
-    message(STATUS "Demucs vocal isolation: DISABLED")
-endif()
 
 # Copy bibles folder to build dir
-add_custom_command(TARGET sermon_scribe POST_BUILD
+add_custom_command(TARGET vies_scribe POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${CMAKE_SOURCE_DIR}/bibles $<TARGET_FILE_DIR:sermon_scribe>/bibles
+    ${CMAKE_SOURCE_DIR}/bibles $<TARGET_FILE_DIR:vies_scribe>/bibles
 )
