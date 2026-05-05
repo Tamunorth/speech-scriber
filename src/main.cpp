@@ -365,6 +365,17 @@ static bool validateParentProcess() {
 }
 #endif
 
+#ifdef _WIN32
+static std::wstring utf8ToWide(const std::string& s) {
+    if (s.empty()) return L"";
+    int len = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    if (len <= 0) return L"";
+    std::wstring ws((size_t)len, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), ws.data(), len);
+    return ws;
+}
+#endif
+
 int main(int argc, char* argv[]) {
     std::signal(SIGINT, signalHandler);
     std::signal(SIGTERM, signalHandler);
@@ -378,11 +389,18 @@ int main(int argc, char* argv[]) {
         std::cerr << "This engine must be launched by Vies." << std::endl;
         return 1;
     }
+
+    // Restrict DLL search paths. AddDllDirectory entries (added later) will be
+    // searched alongside the application directory and the user-configured dirs.
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS
+                           | LOAD_LIBRARY_SEARCH_USER_DIRS
+                           | LOAD_LIBRARY_SEARCH_APPLICATION_DIR);
 #endif
 
     // ── Parse args ──
     std::string whisperModel = "third_party/whisper.cpp/models/ggml-large-v3-turbo.bin";
     std::string biblesDir = "bibles";
+    std::string dllDir;
     std::string language = "en";
     std::string outputDir = ".";
     int micDevice = -2; // -2 = interactive select, -1 = default
@@ -408,6 +426,7 @@ int main(int argc, char* argv[]) {
         std::string arg = argv[i];
         if (arg == "--model" && i + 1 < argc) whisperModel = argv[++i];
         else if (arg == "--bibles" && i + 1 < argc) biblesDir = argv[++i];
+        else if (arg == "--dll-dir" && i + 1 < argc) dllDir = argv[++i];
         else if (arg == "--lang" && i + 1 < argc) language = argv[++i];
         else if (arg == "--mic" && i + 1 < argc) { micDevice = std::stoi(argv[++i]); interactive = false; }
         else if (arg == "--output" && i + 1 < argc) outputDir = argv[++i];
@@ -433,6 +452,7 @@ int main(int argc, char* argv[]) {
                       << "Usage: sermon_scribe [options]\n"
                       << "  --model <path>      Whisper model path\n"
                       << "  --bibles <dir>      Bible translations directory (default: bibles/)\n"
+                      << "  --dll-dir <path>    Additional DLL search dir (CUDA runtime, etc.)\n"
                       << "  --lang <code>       Language code (default: en)\n"
                       << "  --mic <id>          Microphone device index (-1 = default)\n"
                       << "  --output <dir>      Output directory for transcripts\n"
@@ -457,6 +477,23 @@ int main(int argc, char* argv[]) {
             return 0;
         }
     }
+
+#ifdef _WIN32
+    if (!dllDir.empty()) {
+        std::wstring wpath = utf8ToWide(dllDir);
+        if (!wpath.empty()) {
+            DLL_DIRECTORY_COOKIE cookie = AddDllDirectory(wpath.c_str());
+            if (cookie == nullptr) {
+                std::cerr << "[dll-dir] AddDllDirectory failed for: "
+                          << dllDir << " (GetLastError=" << GetLastError() << ")\n";
+            } else {
+                std::cerr << "[dll-dir] added: " << dllDir << "\n";
+            }
+        } else {
+            std::cerr << "[dll-dir] utf8ToWide failed for: " << dllDir << "\n";
+        }
+    }
+#endif
 
     // Helper: escape a string for JSON
     auto jsonEscape = [](const std::string& s) -> std::string {
