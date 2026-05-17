@@ -17,6 +17,13 @@ WhisperTranscriber::WhisperTranscriber(const std::string& modelPath, bool useCud
     cparams.use_gpu = useCuda;
 
     m_impl->ctx = whisper_init_from_file_with_params(modelPath.c_str(), cparams);
+    if (!m_impl->ctx && useCuda) {
+        // GPU init returned null. Retry once on CPU before giving up so a
+        // broken CUDA install does not take the whole engine down.
+        std::cerr << "  GPU init failed, retrying on CPU.\n";
+        cparams.use_gpu = false;
+        m_impl->ctx = whisper_init_from_file_with_params(modelPath.c_str(), cparams);
+    }
     if (!m_impl->ctx) {
         std::cerr << "Error: Failed to load Whisper model: " << modelPath << "\n";
         return;

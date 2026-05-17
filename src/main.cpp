@@ -374,6 +374,28 @@ static std::wstring utf8ToWide(const std::string& s) {
     MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), ws.data(), len);
     return ws;
 }
+
+// Probe for a working NVIDIA driver via the driver shim (nvcuda.dll).
+// Returns true only when cuInit(0) succeeds. A missing nvcuda.dll, a missing
+// cuInit export, or any non-zero cuInit result means the system cannot run
+// CUDA, so we must fall back to CPU BEFORE whisper.cpp loads ggml-cuda.dll
+// (which on broken installs fast-fails the process via __fastfail / 0xC0000409).
+static bool nvidiaDriverUsable() {
+    HMODULE m = LoadLibraryW(L"nvcuda.dll");
+    if (!m) return false;
+    using CuInit_t = int (*)(unsigned int);
+    auto cuInit = (CuInit_t)GetProcAddress(m, "cuInit");
+    bool ok = false;
+    if (cuInit) {
+        __try {
+            ok = (cuInit(0) == 0);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            ok = false;
+        }
+    }
+    FreeLibrary(m);
+    return ok;
+}
 #endif
 
 int main(int argc, char* argv[]) {
@@ -492,6 +514,22 @@ int main(int argc, char* argv[]) {
         } else {
             std::cerr << "[dll-dir] utf8ToWide failed for: " << dllDir << "\n";
         }
+    }
+
+    // GPU pre-flight: if no usable NVIDIA driver, force CPU before whisper.cpp
+    // ever asks ggml to load ggml-cuda.dll. Also set CUDA_VISIBLE_DEVICES="" so
+    // ggml's static cuda backend registration (which runs unconditionally on
+    // first ggml access) sees zero devices and skips the cudaGetDeviceProperties
+    // loop whose GGML_ABORT on driver mismatch causes the 0xC0000409 fast-fail.
+    if (useCuda && !nvidiaDriverUsable()) {
+        std::cerr << "[gpu] No usable NVIDIA driver detected, falling back to CPU.\n";
+        useCuda = false;
+        SetEnvironmentVariableA("CUDA_VISIBLE_DEVICES", "");
+        SetEnvironmentVariableA("GGML_DISABLE_VULKAN", "1");
+    } else if (!useCuda) {
+        // User explicitly passed --cpu. Still neuter cuda enumeration so a
+        // borderline-broken driver doesn't crash us during ggml registry init.
+        SetEnvironmentVariableA("CUDA_VISIBLE_DEVICES", "");
     }
 #endif
 
